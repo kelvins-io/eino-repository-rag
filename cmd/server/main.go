@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/handler"
 	"github.com/kelvins-io/eino-repository-rag/internal/logger"
 	"github.com/kelvins-io/eino-repository-rag/internal/memory"
+	ragmcp "github.com/kelvins-io/eino-repository-rag/internal/mcp"
 	"github.com/kelvins-io/eino-repository-rag/internal/rag"
 	"github.com/kelvins-io/eino-repository-rag/internal/repository"
 	"github.com/kelvins-io/eino-repository-rag/internal/server"
@@ -117,7 +119,18 @@ func main() {
 	if cfg.TTS.Enabled {
 		kh.WithTTS(tts.NewClient(cfg.TTS))
 	}
-	router := server.NewRouter(cfg.Server.Mode, kh, authHandler, tokenMgr, cfg.Agent.Enabled)
+	var mcpHTTP http.Handler
+	if cfg.MCP.IsEnabled() {
+		mcpSrv := ragmcp.NewServer(ragmcp.Deps{
+			Knowledge:      svc,
+			Auth:           authSvc,
+			AgentEnabled:   cfg.Agent.Enabled,
+			MaxUploadFiles: cfg.RAG.MaxUploadFiles,
+		})
+		mcpHTTP = ragmcp.NewHTTPHandler(mcpSrv)
+		logger.L().Info("MCP Streamable HTTP enabled", zap.String("path", "/mcp"))
+	}
+	router := server.NewRouter(cfg.Server.Mode, kh, authHandler, tokenMgr, cfg.Agent.Enabled, mcpHTTP)
 	router.MaxMultipartMemory = cfg.RAG.MaxUploadFileSizeBytes()
 
 	if cfg.Sync.Enabled {

@@ -34,6 +34,7 @@
 - **问答反馈**：对助手回答点赞/点踩/1–5 分；为用户问题标注相关文档，用于文档召回率
 - **检索可观测**：文档分块列表、索引构建历史、文档召回率（Hit@K）与引用次数
 - **Golden Eval**：JSONL 评测集 + Hit@K / Recall@K / MRR（`cmd/eval`）
+- **MCP**：知识库 Full 工具集（`mark3labs/mcp-go`）。主服务挂载 Streamable HTTP `/mcp`（JWT）；本地也可用 `cmd/mcp` stdio 接入 Cursor / Claude Desktop
 - **大模型回答**：OpenAI 兼容 Chat（默认硅基流动 `deepseek-ai/DeepSeek-V4-Flash`，`eino-ext/components/model/openai`）
 - **记忆机制**
   - 短期记忆：Redis List（会话级，带 TTL）
@@ -48,6 +49,7 @@
   ▼
 HTTP API (Gin) + JWT
   ├─ 公开：注册 / 登录 / health
+  ├─ MCP：/mcp（Streamable HTTP，需 JWT；mcp.enabled）
   ├─ 管理（需登录）
   │    ├─ 平台管理员：创建租户 / 租户列表 / 配额
   │    └─ 租户管理员：用户列表 / 开关登录
@@ -649,11 +651,47 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 | `memory` | 短期 TTL、消息窗口、摘要超时、token 预算 |
 | `agent` | ReAct Agent（enabled / max_steps / tool_top_k） |
 | `sync` | 链接增量同步（Cron 间隔 / 批次 / Webhook 密钥 / 在途 TTL） |
+| `mcp` | MCP HTTP 开关（`enabled`，缺省 true；stdio 见 `cmd/mcp`） |
+
+### MCP（Cursor / Claude Desktop）
+
+工具覆盖知识库 / 目录 / 文档 CRUD、导入与同步、`ask` / `agent_ask`、会话与反馈等（不含语音、租户平台管理、Webhook）。身份只来自 JWT，不可在工具参数里伪造 `user_id`。
+
+**HTTP（随 `cmd/server`）**：`mcp.enabled: true`（默认）时挂载 `http://localhost:8090/mcp`，请求头 `Authorization: Bearer <JWT>`。
+
+**stdio（`cmd/mcp`）**：会拉起与主服务相同的依赖（Postgres / Redis / 索引队列）。**不要**与 `cmd/server` 同时对同一套依赖抢队列；本地单进程调试用 stdio，生产优先 HTTP。
+
+```bash
+# 优先 JWT
+export RAG_MCP_TOKEN='<login 拿到的 JWT>'
+# 或登录凭据
+export RAG_MCP_TENANT=guest RAG_MCP_USERNAME=alice RAG_MCP_PASSWORD='***'
+
+go run ./cmd/mcp -config configs/config.yaml
+```
+
+Cursor `mcp.json` 示例：
+
+```json
+{
+  "mcpServers": {
+    "eino-rag": {
+      "command": "go",
+      "args": ["run", "./cmd/mcp", "-config", "configs/config.yaml"],
+      "cwd": "/path/to/eino-repository-rag",
+      "env": {
+        "RAG_MCP_TOKEN": "<jwt>"
+      }
+    }
+  }
+}
+```
 
 ## 目录结构
 
 ```
-cmd/server/          # HTTP 服务入口
+cmd/server/          # HTTP 服务入口（含 /mcp）
+cmd/mcp/             # MCP stdio 入口
 cmd/eval/            # Golden 检索评测
 configs/             # 本地 / Docker 配置
 internal/
@@ -663,6 +701,7 @@ internal/
   config/            # 配置加载与环境变量覆盖
   handler/           # HTTP Handler
   logger/            # zap + Gin 中间件
+  mcp/               # MCP 工具与 Streamable HTTP / stdio
   memory/            # 短期(Redis) + 长期(PG) 记忆
   model/             # PostgreSQL 模型
   ocr/               # 外部 Vision OCR 客户端（DeepSeek-OCR）

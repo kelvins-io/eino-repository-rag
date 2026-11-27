@@ -34,6 +34,7 @@ Frontend details: [web/README.en.md](web/README.en.md). Mobile app: [mobile/READ
 - **Q&A feedback**: upvote/downvote/1–5 score on assistant answers; label relevant docs on user questions for document recall
 - **Retrieval observability**: chunk list, index-build history, document recall (Hit@K), citation counts
 - **Golden eval**: JSONL set + Hit@K / Recall@K / MRR (`cmd/eval`)
+- **MCP**: full knowledge-base tool surface (`mark3labs/mcp-go`). Main server mounts Streamable HTTP at `/mcp` (JWT); use `cmd/mcp` for local stdio with Cursor / Claude Desktop
 - **LLM answers**: OpenAI-compatible Chat (default SiliconFlow `deepseek-ai/DeepSeek-V4-Flash`, `eino-ext/components/model/openai`)
 - **Memory**
   - Short-term: Redis List (per session, with TTL)
@@ -48,6 +49,7 @@ Client
   ▼
 HTTP API (Gin) + JWT
   ├─ Public: register / login / health
+  ├─ MCP: /mcp (Streamable HTTP, JWT; mcp.enabled)
   ├─ Admin (authenticated)
   │    ├─ Platform admin: create tenant / tenant list / quotas
   │    └─ Tenant admin: user list / toggle login
@@ -639,11 +641,46 @@ See `configs/config.yaml`:
 | `memory` | Short-term TTL, window, summary timeout, token budget |
 | `agent` | ReAct Agent (`enabled` / `max_steps` / `tool_top_k`) |
 | `sync` | Link incremental sync (Cron interval / batch / webhook secret / in-flight TTL) |
+| `mcp` | MCP HTTP toggle (`enabled`, default true; stdio via `cmd/mcp`) |
+
+### MCP (Cursor / Claude Desktop)
+
+Tools cover knowledge-base / directory / document CRUD, import & sync, `ask` / `agent_ask`, sessions and feedback (no speech, tenant admin, or webhook). Identity comes only from JWT; tools cannot forge `user_id`.
+
+**HTTP (with `cmd/server`)**: when `mcp.enabled: true` (default), mount is `http://localhost:8090/mcp` with `Authorization: Bearer <JWT>`.
+
+**stdio (`cmd/mcp`)**: boots the same Postgres / Redis / index-queue stack as the main server. Do **not** run it alongside `cmd/server` against the same queue; prefer HTTP in production and stdio for a single local process.
+
+```bash
+export RAG_MCP_TOKEN='<JWT from login>'
+# or
+export RAG_MCP_TENANT=guest RAG_MCP_USERNAME=alice RAG_MCP_PASSWORD='***'
+
+go run ./cmd/mcp -config configs/config.yaml
+```
+
+Cursor `mcp.json` example:
+
+```json
+{
+  "mcpServers": {
+    "eino-rag": {
+      "command": "go",
+      "args": ["run", "./cmd/mcp", "-config", "configs/config.yaml"],
+      "cwd": "/path/to/eino-repository-rag",
+      "env": {
+        "RAG_MCP_TOKEN": "<jwt>"
+      }
+    }
+  }
+}
+```
 
 ## Layout
 
 ```
-cmd/server/          # HTTP server
+cmd/server/          # HTTP server (includes /mcp)
+cmd/mcp/             # MCP stdio entry
 cmd/eval/            # Golden retrieval eval
 configs/             # Local / Docker config
 internal/
@@ -653,6 +690,7 @@ internal/
   config/            # Config load and env overrides
   handler/           # HTTP handlers
   logger/            # zap + Gin middleware
+  mcp/               # MCP tools + Streamable HTTP / stdio
   memory/            # Short-term (Redis) + long-term (PG)
   model/             # PostgreSQL models
   ocr/               # External Vision OCR client (DeepSeek-OCR)

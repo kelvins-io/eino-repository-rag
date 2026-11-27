@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -9,17 +10,18 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/auth"
 	"github.com/kelvins-io/eino-repository-rag/internal/handler"
 	"github.com/kelvins-io/eino-repository-rag/internal/logger"
+	ragmcp "github.com/kelvins-io/eino-repository-rag/internal/mcp"
 )
 
-func NewRouter(mode string, kh *handler.KnowledgeHandler, ah *handler.AuthHandler, tm *auth.TokenManager, agentEnabled bool) *gin.Engine {
+func NewRouter(mode string, kh *handler.KnowledgeHandler, ah *handler.AuthHandler, tm *auth.TokenManager, agentEnabled bool, mcpHTTP http.Handler) *gin.Engine {
 	gin.SetMode(mode)
 	r := gin.New()
 	r.Use(logger.GinLogger(), logger.GinRecovery(true))
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     []string{"*"},
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Sync-Signature"},
-		ExposeHeaders:    []string{"Content-Length"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Sync-Signature", "Mcp-Session-Id"},
+		ExposeHeaders:    []string{"Content-Length", "Mcp-Session-Id"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
@@ -98,6 +100,13 @@ func NewRouter(mode string, kh *handler.KnowledgeHandler, ah *handler.AuthHandle
 				chat.GET("/sessions", kh.ListSessions)
 			}
 		}
+	}
+
+	// MCP Streamable HTTP：JWT 保护，路径 /mcp（非 /api/v1 前缀，便于客户端配置）
+	if mcpHTTP != nil {
+		mcpGroup := r.Group("")
+		mcpGroup.Use(auth.Middleware(tm), ah.RequireLoginEnabled())
+		ragmcp.Mount(mcpGroup, mcpHTTP)
 	}
 	return r
 }

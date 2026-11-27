@@ -203,3 +203,8 @@ sync:
   batch_size: 20
   webhook_secret: ""
   inflight_ttl_seconds: 60
+
+# MCP：主服务挂载 Streamable HTTP /mcp（需 JWT）；stdio 见 cmd/mcp
+# enabled 缺省为 true；设为 false 可关闭 HTTP MCP
+mcp:
+  enabled: true

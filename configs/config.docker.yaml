@@ -168,3 +168,6 @@ sync:
   batch_size: 20
   webhook_secret: ""
   inflight_ttl_seconds: 60
+
+mcp:
+  enabled: true

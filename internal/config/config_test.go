@@ -79,6 +79,14 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 	if c.Milvus.InitTimeout() != 60*time.Second {
 		t.Fatalf("milvus init timeout=%s", c.Milvus.InitTimeout())
 	}
+	if !c.MCP.IsEnabled() {
+		t.Fatal("mcp should default to enabled")
+	}
+	disabled := false
+	c.MCP.Enabled = &disabled
+	if c.MCP.IsEnabled() {
+		t.Fatal("mcp explicit false should disable")
+	}
 	if c.Log.RotateDaily == nil || !*c.Log.RotateDaily {
 		t.Fatal("rotate_daily should default to true")
 	}

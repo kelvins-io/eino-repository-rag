@@ -27,6 +27,21 @@ type Config struct {
 	Memory      MemoryConfig      `yaml:"memory"`
 	Agent       AgentConfig       `yaml:"agent"`
 	Sync        SyncConfig        `yaml:"sync"`
+	MCP         MCPConfig         `yaml:"mcp"`
+}
+
+// MCPConfig Model Context Protocol 入口（HTTP /mcp；stdio 见 cmd/mcp）。
+type MCPConfig struct {
+	// Enabled 为 nil 时默认开启 HTTP /mcp；显式 false 关闭。
+	Enabled *bool `yaml:"enabled"`
+}
+
+// IsEnabled 返回是否挂载 HTTP MCP。
+func (c MCPConfig) IsEnabled() bool {
+	if c.Enabled == nil {
+		return true
+	}
+	return *c.Enabled
 }
 
 // SyncConfig 链接文档增量同步（Cron + Webhook）
