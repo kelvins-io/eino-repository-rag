@@ -42,7 +42,15 @@
         <router-link :to="loginLink">{{ t('auth.goLogin') }}</router-link>
       </div>
     </div>
-    <a class="contact" href="mailto:1225807604@qq.com">{{ t('auth.contact') }}1225807604@qq.com</a>
+    <div class="auth-links">
+      <a class="contact" href="mailto:1225807604@qq.com">{{ t('auth.contact') }}1225807604@qq.com</a>
+      <a
+        class="contact"
+        href="https://github.com/kelvins-io"
+        target="_blank"
+        rel="noopener noreferrer"
+      >{{ t('auth.relatedSite') }}github.com/kelvins-io</a>
+    </div>
   </div>
 </template>
 
@@ -179,12 +187,18 @@ async function onSubmit() {
   text-decoration: none;
 }
 
-.contact {
+.auth-links {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 24px;
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.contact {
   font-size: 13px;
   color: var(--muted);
   text-decoration: none;

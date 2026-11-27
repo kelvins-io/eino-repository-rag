@@ -44,6 +44,7 @@
     "noAccount": "No account yet?",
     "goRegister": "Register",
     "contact": "Contact us: ",
+    "relatedSite": "Related site: ",
     "needTenantId": "Enter a tenant ID",
     "needCredentials": "Enter username and password",
     "loginOk": "Signed in",

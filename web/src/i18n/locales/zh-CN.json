@@ -44,6 +44,7 @@
     "noAccount": "还没有账号？",
     "goRegister": "去注册",
     "contact": "联系我们：",
+    "relatedSite": "关联站点：",
     "needTenantId": "请填写租户 ID",
     "needCredentials": "请填写用户名和密码",
     "loginOk": "登录成功",
