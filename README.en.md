@@ -16,11 +16,16 @@ Frontend details: [web/README.en.md](web/README.en.md). Mobile app: [mobile/READ
   - Login and register accept `?tenant_id=` to prefill the tenant ID, and default to `guest` when it is absent (platform admin still uses tenant `default`)
 - **Tenant quotas**: total files / max file size / new sessions per day / turns per session / voice inputs per day / TTS per day (defaults are all 5)
 - **Document import**: local upload `POST /api/v1/documents/import` (optional per-file `title` / `source`); link import `POST /api/v1/documents/import-links` (async download then index). Direct links must end with a supported extension; **Youdao Cloud Note public share links** are also supported (rich text/Markdown/tables → Markdown; PDF and other attachments downloaded as-is). MD5 dedup within a knowledge base; async vector indexing via a **Redis index queue** (rate limit, retries, crash recovery); **local files are deleted after a successful index**. Pure uploads without a valid `source` cannot be reindexed afterward; http(s) link documents can be fetched again on reindex (failed jobs keep the source file for retry)
+- **Link incremental sync**: conditional fetch for direct URLs / Youdao shares (ETag / Last-Modified / content MD5); Cron, HMAC webhook (`POST /api/v1/webhooks/link-sync`), and manual `POST /api/v1/documents/sync`
 - **Parsing / OCR**: PDF, Office (DOCX/XLSX/PPTX), Markdown/HTML/text/CSV/JSON, images; scanned PDFs / images / text-less PPTX·DOCX call an external Vision OCR (e.g. SiliconFlow `deepseek-ai/DeepSeek-OCR`)
 - **Knowledge bases and directories**: multiple KBs + directory tree; import targeting, list filters, retrieval filters (including children); KBs are readable across the tenant
 - **Vector search**: `redis` or `milvus_lite` (Eino Indexer/Retriever + OpenAI-compatible embedding)
 - **Hybrid retrieval**: dense vectors + Redis BM25 (RRF fusion); `milvus` mode maintains a BM25 sidecar
-- **Query rewrite / multi-query recall**: LLM produces N rewrites, each is retrieved with the original query, then RRF; rerank still uses the original question
+- **Retrieval morphology (toggleable)**
+  - Query rewrite / multi-query recall, sub-question decomposition, intent routing (`simple` / `multi_hop` / `keyword` / `broad`)
+  - HyDE (hypothetical-answer embed), title/summary multi-vector, MMR diversity, neighbor expand (hit small chunk → adjacent chunks in the same doc)
+  - Recency boost (`updated_at` / `indexed_at`), format facet, cross-KB (`knowledge_base_ids` with per-KB RRF)
+  - Rerank always uses the original question so rewrite / HyDE / decompose do not shift intent
 - **Structure-aware split**: PDF/PPTX by page, XLSX by sheet, Markdown/HTML by heading; oversize segments go through Recursive split, keeping `page`/`section` meta
 - **Citation post-check**: after generation, drop `[n]` citations that are not in `sources`; chat citations show and open the document `source` URL when present
 - **Agent / workflow**: Eino ReAct + `knowledge_retrieve` multi-step retrieval (`POST /api/v1/chat/agent`); linear RAG uses `/chat/query` (both SSE)
@@ -54,12 +59,14 @@ HTTP API (Gin) + JWT
   │                                      ├─ Vector Store (redis / milvus_lite)
   │                                      ├─ BM25 sidecar (hybrid + milvus)
   │                                      └─ delete local upload on success
-  └─ Q&A retrieval → (optional) query rewrite, multi-query recall
+  └─ Q&A retrieval → (optional) intent routing
+               → (optional) rewrite / sub-question decompose / HyDE
                → short/long-term memory
-               → Dense Retriever + BM25 (optional Hybrid/RRF)
-               → cross-query RRF → Rerank (optional)
-               → Chat Generate → citation check → persist memory
-  └─ Agent Q&A → ReAct (multi-step knowledge_retrieve) → citation check → persist memory
+               → Dense (+ title multi-vector) + BM25 (optional Hybrid/RRF)
+               → (optional) per-KB paths → cross-path RRF → recency boost → MMR → Rerank
+               → TopK → (optional) neighbor expand → Chat Generate → citation check → persist memory
+  └─ Agent Q&A → ReAct (multi-step knowledge_retrieve, same retrieve()) → citation check → persist memory
+  └─ Link sync → Cron / webhook / manual sync → conditional fetch → enqueue index on change
   └─ Speech → ASR for questions / TTS for answers (counts toward daily tenant quota)
 ```
 
@@ -142,7 +149,42 @@ rag:
   query_expand_timeout_seconds: 20
 ```
 
-Disable with `query_expand_enabled: false`. On rewrite failure the service falls back to a single original-query retrieve.
+Disable with `query_expand_enabled: false`. On rewrite failure the service falls back to a single original-query retrieve. With intent routing on, intents such as `simple` / `keyword` may skip rewrite to control latency.
+
+### 3.2.1 Advanced retrieval morphology (P0 / P1, toggleable)
+
+```yaml
+rag:
+  # HyDE: embed a hypothetical answer as an extra recall path (extra LLM; off by default)
+  hyde_enabled: false
+  hyde_timeout_seconds: 20
+  # MMR: diversity selection on fused candidates (higher lambda → more relevance)
+  mmr_enabled: true
+  mmr_lambda: 0.5
+  # Neighbor expand: stitch adjacent chunks of the same doc into the prompt (no reindex)
+  neighbor_expand_enabled: true
+  neighbor_window: 1
+  # Sub-question decompose: split compare / multi-hop questions into per-path retrieves
+  query_decompose_enabled: true
+  query_decompose_n: 3
+  query_decompose_timeout_seconds: 20
+  # Intent routing: toggle expand/decompose/hyde/hybrid by simple|multi_hop|keyword|broad
+  query_routing_enabled: true
+  query_routing_timeout_seconds: 10
+  # Multi-vector: index title/summary vectors and RRF at retrieve (needs reindex)
+  multi_vector_enabled: true
+  # Recency boost: decay by updated_at / indexed_at (needs reindex for timestamps)
+  recency_boost_enabled: true
+  recency_weight: 0.3
+  recency_half_life_days: 30
+```
+
+Chat requests may also send:
+
+- `formats`: document format facet (e.g. `pdf` / `md` / `docx`); multiple values are OR
+- `knowledge_base_ids`: cross-KB fusion; merged with `knowledge_base_id`, then per-KB retrieve + RRF
+
+> After enabling `multi_vector_enabled` / `recency_boost_enabled`, **reindex** existing documents so title vectors and timestamp meta are complete (old indexes still retrieve; those features degrade gracefully).
 
 ### 3.3 Structure split + citation post-check
 
@@ -177,7 +219,7 @@ agent:
   tool_top_k: 5
 ```
 
-Unlike linear RAG (`/chat/query`, one retrieve), Agent uses Eino ReAct and may call `knowledge_retrieve` several times (still Hybrid/Expand/Rerank). SSE also emits `step` / `tool_start` / `tool_result`. Higher latency and cost; better for multi-hop questions.
+Unlike linear RAG (`/chat/query`, one retrieve), Agent uses Eino ReAct and may call `knowledge_retrieve` several times (same retrieve path: Hybrid / routing / expand·decompose / multi-vector / MMR / rerank / neighbor). SSE also emits `step` / `tool_start` / `tool_result`. Higher latency and cost; better for multi-hop questions.
 
 ### 3.6 Scanned docs / image OCR
 
@@ -197,6 +239,25 @@ rag:
 ```
 
 `OCR_API_KEY` / `OCR_BASE_URL` / `OCR_MODEL` / `OCR_TIMEOUT_SECONDS` override the yaml. Disable with `rag.ocr.enabled: false`.
+
+### 3.7 Link incremental sync
+
+For link documents with `sync_enabled=true` (direct URL / Youdao share), conditional fetch prefers ETag / Last-Modified, otherwise content MD5; only changes are written and enqueued for indexing.
+
+```yaml
+sync:
+  enabled: true
+  interval_minutes: 30
+  batch_size: 20
+  webhook_secret: ""          # or SYNC_WEBHOOK_SECRET; webhook returns 503 if unset
+  inflight_ttl_seconds: 60
+```
+
+Triggers:
+
+1. **Cron**: in-process timer (`interval_minutes`)
+2. **Webhook**: `POST /api/v1/webhooks/link-sync` with header `X-Sync-Signature: sha256=<HMAC-SHA256(body)>`
+3. **Manual**: authenticated `POST /api/v1/documents/sync` (optional document IDs)
 
 ### 3.7 Voice input / answer speech (optional, on by default)
 
@@ -438,7 +499,7 @@ curl -X POST http://localhost:8090/api/v1/documents/import-links \
   }'
 ```
 
-The submitted URL is stored as `source`. After a successful index the local copy is removed as usual; reindex re-fetches from `source` when the local file is gone.
+The submitted URL is stored as `source`. After a successful index the local copy is removed as usual; reindex re-fetches from `source` when the local file is gone. Link imports enable `sync_enabled` by default and can join incremental sync (see §3.7).
 
 ### Query documents
 
@@ -488,12 +549,14 @@ curl -N -X POST http://localhost:8090/api/v1/chat/query \
   -d '{
     "session_id": "s-demo-001",
     "knowledge_base_id": 1,
+    "knowledge_base_ids": [1, 2],
     "directory_id": 1,
+    "formats": ["md", "pdf"],
     "query": "What compliance red lines apply to practitioners?"
   }'
 ```
 
-`directory_id` includes that directory and its descendants. The same `session_id` carries short/long-term context. SSE events: `meta` → `delta` → `done` (with sources) / `error`.
+`directory_id` includes that directory and its descendants. `formats` filters by document format facet (OR); `knowledge_base_ids` merges with `knowledge_base_id` for cross-KB fusion. The same `session_id` carries short/long-term context. SSE events: `meta` → `delta` → `done` (with sources) / `error`.
 
 Quota: `GET /api/v1/chat/quota` (remaining new sessions, voice inputs, and TTS for today).
 
@@ -569,12 +632,13 @@ See `configs/config.yaml`:
 | `milvus` | Connection and collection when `provider=milvus_lite` (incl. `connect_timeout_seconds` / `init_timeout_seconds`) |
 | `chat` | OpenAI-compatible chat LLM (default SiliconFlow `deepseek-ai/DeepSeek-V4-Flash`, `timeout_seconds`) |
 | `embedding` | OpenAI-compatible embeddings (timeout, batching, retries, concurrency) |
-| `rag` | Split / TopK / Hybrid / query rewrite / structure split / citation check / index queue / OCR / upload caps |
+| `rag` | Split / TopK / Hybrid / rewrite·decompose·routing / HyDE·MMR·neighbor / multi-vector·recency / structure split / citation check / index queue / OCR / upload caps |
 | `rerank` | Cross-encoder rerank |
 | `asr` | Speech-to-text (SiliconFlow SenseVoice / OpenAI-compatible transcriptions) |
 | `tts` | Answer speech (SiliconFlow CosyVoice / OpenAI-compatible speech) |
 | `memory` | Short-term TTL, window, summary timeout, token budget |
 | `agent` | ReAct Agent (`enabled` / `max_steps` / `tool_top_k`) |
+| `sync` | Link incremental sync (Cron interval / batch / webhook secret / in-flight TTL) |
 
 ## Layout
 

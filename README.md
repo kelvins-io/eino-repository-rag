@@ -16,11 +16,16 @@
   - 登录/注册页支持 `?tenant_id=` 预填租户 ID，缺省为 `guest`（平台管理员仍使用租户 `default`）
 - **租户配额**：文件总数 / 单文件大小 / 每日新建会话 / 单会话轮次 / 每日语音输入 / 每日 TTS（默认均为 5）
 - **文档导入**：本地上传 `POST /api/v1/documents/import`（可按文件填 `title` / `source`）；链接导入 `POST /api/v1/documents/import-links`（异步下载后建索引）。直链路径需以支持的扩展名结尾；另支持**有道云笔记公开分享链接**（富文本/Markdown/表格转 Markdown，PDF 等附件按原文件下载）。知识库内按内容 MD5 去重；经 **Redis 索引队列**异步构建向量索引（限流、重试、崩溃回灌）；**索引成功后删除本地文件**。纯上传且无有效 `source` 的文档此后不可重新索引；带 http(s) 来源的链接文档可重新拉取再索引（失败会保留源文件以便重试）
+- **链接增量同步**：直链 / 有道分享支持条件拉取（ETag / Last-Modified / 内容 MD5）；Cron 定时、HMAC Webhook（`POST /api/v1/webhooks/link-sync`）与手动 `POST /api/v1/documents/sync`
 - **文档解析 / OCR**：PDF、Office（DOCX/XLSX/PPTX）、Markdown/HTML/文本/CSV/JSON、图片；扫描 PDF / 图片 / 无文字 PPTX·DOCX 调用外部 Vision OCR（如 SiliconFlow `deepseek-ai/DeepSeek-OCR`）
 - **知识库分类目录**：多知识库 + 树形目录；导入归属、列表筛选、检索过滤（含子目录）；租户内知识库共享可读
 - **向量检索**：可配置 `redis` 或 `milvus_lite`（Eino Indexer/Retriever + OpenAI 兼容 Embedding）
 - **Hybrid 检索**：稠密向量 + Redis BM25（RRF 融合）；`milvus` 模式自动维护 BM25 sidecar
-- **Query 改写 / 多路召回**：LLM 生成 N 条改写，与原问题分别召回后再 RRF；重排仍用原问题
+- **检索形态（可开关）**
+  - Query 改写 / 多路召回、子问题分解、意图路由（simple / multi_hop / keyword / broad）
+  - HyDE（假想答案 embed）、标题/摘要多向量、MMR 多样性、邻域扩展（小块检索 → 同文档前后 chunk）
+  - 时效 boost（`updated_at` / `indexed_at`）、format facet、跨 KB（`knowledge_base_ids` 各路 RRF）
+  - 重排始终用原问题，避免改写 / HyDE / 分解偏移意图
 - **结构切分**：PDF/PPTX 按页、XLSX 按工作表、Markdown/HTML 按标题；超长段再 Recursive，保留 `page`/`section` meta
 - **引用后校验**：生成完成后校验 `[n]` 是否落在 sources 内，清洗幻觉引用；对话引用片段展示并可点击打开 `source` 链接
 - **Agent / Workflow**：Eino ReAct + `knowledge_retrieve` 多步检索（`POST /api/v1/chat/agent`）；标准线性 RAG 走 `/chat/query`（均为 SSE）
@@ -54,12 +59,14 @@ HTTP API (Gin) + JWT
   │                                      ├─ Vector Store（redis / milvus_lite）
   │                                      ├─ BM25 sidecar（hybrid + milvus 时）
   │                                      └─ 成功后删除本地上传文件
-  └─ 问答检索 →（可选）Query 改写多路召回
+  └─ 问答检索 →（可选）意图路由
+               →（可选）改写 / 子问题分解 / HyDE 多路
                → 短期/长期记忆
-               → Dense Retriever + BM25（可选 Hybrid/RRF）
-               → 跨路 RRF → Rerank（可选）
-               → Chat Generate → citation 校验 → 回写记忆
-  └─ Agent 问答 → ReAct（knowledge_retrieve 多步）→ citation 校验 → 回写记忆
+               → Dense（+ 标题多向量）+ BM25（可选 Hybrid/RRF）
+               →（可选）跨 KB 各路 → 跨路 RRF → 时效 boost → MMR → Rerank
+               → TopK →（可选）邻域扩展 → Chat Generate → citation 校验 → 回写记忆
+  └─ Agent 问答 → ReAct（knowledge_retrieve 多步，同款 retrieve）→ citation 校验 → 回写记忆
+  └─ 链接同步 → Cron / Webhook / 手动 sync → 条件拉取 → 变更则入索引队列
   └─ 语音 → ASR 转写提问 / TTS 朗读回答（计入租户日配额）
 ```
 
@@ -142,7 +149,42 @@ rag:
   query_expand_timeout_seconds: 20
 ```
 
-关闭：`query_expand_enabled: false`。改写失败时自动回退为单路原问题检索。
+关闭：`query_expand_enabled: false`。改写失败时自动回退为单路原问题检索。开启意图路由后，`simple` / `keyword` 等意图可能跳过改写以控延迟。
+
+### 3.2.1 检索形态进阶（P0 / P1，可开关）
+
+```yaml
+rag:
+  # HyDE：假想答案 embed 作为额外召回一路（额外 LLM；默认关）
+  hyde_enabled: false
+  hyde_timeout_seconds: 20
+  # MMR：融合候选多样性选择（lambda 越大越偏相关）
+  mmr_enabled: true
+  mmr_lambda: 0.5
+  # 邻域扩展：命中小块后拼同文档前后 chunk 再进 prompt（无需重索引）
+  neighbor_expand_enabled: true
+  neighbor_window: 1
+  # 子问题分解：对比 / 多跳题拆子查询分路召回
+  query_decompose_enabled: true
+  query_decompose_n: 3
+  query_decompose_timeout_seconds: 20
+  # 意图路由：按 simple / multi_hop / keyword / broad 开关 expand/decompose/hyde/hybrid
+  query_routing_enabled: true
+  query_routing_timeout_seconds: 10
+  # 多向量：索引额外写标题/摘要向量，检索 RRF（需重索引后完整生效）
+  multi_vector_enabled: true
+  # 时效 boost：按 updated_at / indexed_at 衰减加权（需重索引写入时间戳）
+  recency_boost_enabled: true
+  recency_weight: 0.3
+  recency_half_life_days: 30
+```
+
+问答请求还可传：
+
+- `formats`：文档格式 facet（如 `pdf` / `md` / `docx`），多个为 OR
+- `knowledge_base_ids`：跨知识库融合；与 `knowledge_base_id` 合并去重后各 KB 独立召回再 RRF
+
+> 开启 `multi_vector_enabled` / `recency_boost_enabled` 后，请对已有文档 **重新索引**，否则标题向量与时间戳 meta 不完整（旧索引仍可检索，对应能力自动降级）。
 
 ### 3.3 结构切分 + 引用后校验
 
@@ -177,7 +219,7 @@ agent:
   tool_top_k: 5
 ```
 
-与线性 RAG（`/chat/query` 一次检索）不同，Agent 使用 Eino ReAct，由模型按需多次调用 `knowledge_retrieve`（仍走 Hybrid/Expand/Rerank），SSE 会额外推送 `step` / `tool_start` / `tool_result`。延迟与费用更高，适合需要多跳检索的问题。
+与线性 RAG（`/chat/query` 一次检索）不同，Agent 使用 Eino ReAct，由模型按需多次调用 `knowledge_retrieve`（与标准检索同款：Hybrid / 路由 / 改写·分解 / 多向量 / MMR / Rerank / 邻域），SSE 会额外推送 `step` / `tool_start` / `tool_result`。延迟与费用更高，适合需要多跳检索的问题。
 
 ### 3.6 扫描件 / 图片 OCR
 
@@ -197,6 +239,25 @@ rag:
 ```
 
 环境变量 `OCR_API_KEY` / `OCR_BASE_URL` / `OCR_MODEL` / `OCR_TIMEOUT_SECONDS` 可覆盖。关闭：`rag.ocr.enabled: false`。
+
+### 3.7 链接增量同步
+
+对 `sync_enabled=true` 的链接文档（直链 / 有道分享）做条件拉取：优先 ETag / Last-Modified，否则比内容 MD5；有变更才落盘并入索引队列。
+
+```yaml
+sync:
+  enabled: true
+  interval_minutes: 30
+  batch_size: 20
+  webhook_secret: ""          # 或 SYNC_WEBHOOK_SECRET；未配置时 Webhook 返回 503
+  inflight_ttl_seconds: 60
+```
+
+触发方式：
+
+1. **Cron**：进程内定时（`interval_minutes`）
+2. **Webhook**：`POST /api/v1/webhooks/link-sync`，请求头 `X-Sync-Signature: sha256=<HMAC-SHA256(body)>`
+3. **手动**：登录后 `POST /api/v1/documents/sync`（可指定文档 ID）
 
 ### 3.7 语音输入 / 回答朗读（可选，默认开启）
 
@@ -448,7 +509,7 @@ curl -X POST http://localhost:8090/api/v1/documents/import-links \
   }'
 ```
 
-`source` 字段保存为提交的 URL。索引成功后本地副本同样会清理；重新索引时若本地文件已不在，会按 `source` 再次拉取。
+`source` 字段保存为提交的 URL。索引成功后本地副本同样会清理；重新索引时若本地文件已不在，会按 `source` 再次拉取。链接导入默认开启 `sync_enabled`，可参与增量同步（见 §3.7）。
 
 ### 查询文档
 
@@ -498,12 +559,14 @@ curl -N -X POST http://localhost:8090/api/v1/chat/query \
   -d '{
     "session_id": "s-demo-001",
     "knowledge_base_id": 1,
+    "knowledge_base_ids": [1, 2],
     "directory_id": 1,
+    "formats": ["md", "pdf"],
     "query": "从业人员有哪些合规红线？"
   }'
 ```
 
-指定 `directory_id` 时会包含该目录及其子目录文档。同一 `session_id` 会自动带上短期/长期对话上下文。SSE 事件：`meta` → `delta` → `done`（含 sources）/ `error`。
+指定 `directory_id` 时会包含该目录及其子目录文档。`formats` 按文档格式 facet 过滤（多个为 OR）；`knowledge_base_ids` 与 `knowledge_base_id` 合并后做跨 KB 融合检索。同一 `session_id` 会自动带上短期/长期对话上下文。SSE 事件：`meta` → `delta` → `done`（含 sources）/ `error`。
 
 配额：`GET /api/v1/chat/quota`（今日剩余新建会话、语音输入、TTS 次数）。
 
@@ -579,12 +642,13 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 | `milvus` | `provider=milvus_lite` 时的连接与集合配置（含 `connect_timeout_seconds` / `init_timeout_seconds`） |
 | `chat` | OpenAI 兼容对话大模型（默认硅基流动 `deepseek-ai/DeepSeek-V4-Flash`，`timeout_seconds`） |
 | `embedding` | OpenAI 兼容向量模型（超时、拆批、重试、并发） |
-| `rag` | 切分 / TopK / Hybrid / Query 改写 / 结构切分 / 引用校验 / 索引队列 / OCR / 上传上限 |
+| `rag` | 切分 / TopK / Hybrid / 改写·分解·路由 / HyDE·MMR·邻域 / 多向量·时效 / 结构切分 / 引用校验 / 索引队列 / OCR / 上传上限 |
 | `rerank` | Cross-Encoder 重排 |
 | `asr` | 语音输入转写（SiliconFlow SenseVoice / OpenAI 兼容 transcriptions） |
 | `tts` | 问答结果朗读（SiliconFlow CosyVoice / OpenAI 兼容 speech） |
 | `memory` | 短期 TTL、消息窗口、摘要超时、token 预算 |
 | `agent` | ReAct Agent（enabled / max_steps / tool_top_k） |
+| `sync` | 链接增量同步（Cron 间隔 / 批次 / Webhook 密钥 / 在途 TTL） |
 
 ## 目录结构
 
