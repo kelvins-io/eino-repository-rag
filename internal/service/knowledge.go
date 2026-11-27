@@ -1047,11 +1047,39 @@ func (s *KnowledgeService) prepareQueryRequest(req *rag.QueryRequest) error {
 	filter := &rag.RetrieveFilter{
 		TenantID: strconv.FormatUint(uint64(actor.TenantID), 10),
 	}
-	if req.KnowledgeBaseID > 0 {
-		if _, err := s.requireKBAccess(req.KnowledgeBaseID, actor); err != nil {
+	kbIDs := make([]uint, 0, 1+len(req.KnowledgeBaseIDs))
+	seenKB := map[uint]struct{}{}
+	addKB := func(id uint) error {
+		if id == 0 {
+			return nil
+		}
+		if _, ok := seenKB[id]; ok {
+			return nil
+		}
+		if _, err := s.requireKBAccess(id, actor); err != nil {
 			return err
 		}
-		filter.KnowledgeBaseID = strconv.FormatUint(uint64(req.KnowledgeBaseID), 10)
+		seenKB[id] = struct{}{}
+		kbIDs = append(kbIDs, id)
+		return nil
+	}
+	if err := addKB(req.KnowledgeBaseID); err != nil {
+		return err
+	}
+	for _, id := range req.KnowledgeBaseIDs {
+		if err := addKB(id); err != nil {
+			return err
+		}
+	}
+	if len(kbIDs) == 1 {
+		req.KnowledgeBaseID = kbIDs[0]
+		filter.KnowledgeBaseID = strconv.FormatUint(uint64(kbIDs[0]), 10)
+	} else if len(kbIDs) > 1 {
+		req.KnowledgeBaseID = kbIDs[0]
+		req.KnowledgeBaseIDs = kbIDs
+		for _, id := range kbIDs {
+			filter.KnowledgeBaseIDs = append(filter.KnowledgeBaseIDs, strconv.FormatUint(uint64(id), 10))
+		}
 	}
 	if req.DirectoryID != nil && *req.DirectoryID > 0 {
 		if _, err := s.requireDirAccess(*req.DirectoryID, actor); err != nil {

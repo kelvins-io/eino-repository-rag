@@ -40,6 +40,11 @@ func (s *redisVectorStore) ensureIndex(ctx context.Context) error {
 		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "kb_id", "TAG").Result()
 		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "directory_id", "TAG").Result()
 		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "source", "TEXT").Result()
+		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "repr", "TAG").Result()
+		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "body", "TEXT").Result()
+		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "content_id", "TAG").Result()
+		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "updated_at", "TAG").Result()
+		_, _ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "indexed_at", "TAG").Result()
 		return nil
 	}
 
@@ -49,6 +54,7 @@ func (s *redisVectorStore) ensureIndex(ctx context.Context) error {
 		"PREFIX", "1", s.cfg.Redis.KeyPrefix,
 		"SCHEMA",
 		"content", "TEXT",
+		"body", "TEXT",
 		"doc_id", "TAG",
 		"tenant_id", "TAG",
 		"user_id", "TAG",
@@ -59,6 +65,10 @@ func (s *redisVectorStore) ensureIndex(ctx context.Context) error {
 		"chunk_index", "TAG",
 		"page", "TAG",
 		"source", "TEXT",
+		"repr", "TAG",
+		"content_id", "TAG",
+		"updated_at", "TAG",
+		"indexed_at", "TAG",
 		s.cfg.Redis.VectorField, "VECTOR", "HNSW", "6",
 		"TYPE", "FLOAT32",
 		"DIM", strconv.Itoa(s.cfg.Redis.VectorDim),
@@ -72,6 +82,11 @@ func (s *redisVectorStore) ensureIndex(ctx context.Context) error {
 			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "chunk_index", "TAG").Err()
 			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "page", "TAG").Err()
 			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "source", "TEXT").Err()
+			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "repr", "TAG").Err()
+			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "body", "TEXT").Err()
+			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "content_id", "TAG").Err()
+			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "updated_at", "TAG").Err()
+			_ = s.rdb.Do(ctx, "FT.ALTER", s.cfg.Redis.IndexName, "SCHEMA", "ADD", "indexed_at", "TAG").Err()
 			return nil
 		}
 		return fmt.Errorf("create redis vector index: %w", err)
@@ -94,6 +109,7 @@ func (s *redisVectorStore) Store(ctx context.Context, docs []*schema.Document) e
 						Value:    d.Content,
 						EmbedKey: s.cfg.Redis.VectorField,
 					},
+					"body":         {Value: metaString(d.MetaData, "body")},
 					"doc_id":       {Value: metaString(d.MetaData, "doc_id")},
 					"tenant_id":    {Value: metaString(d.MetaData, "tenant_id")},
 					"user_id":      {Value: metaString(d.MetaData, "user_id")},
@@ -104,6 +120,10 @@ func (s *redisVectorStore) Store(ctx context.Context, docs []*schema.Document) e
 					"chunk_index":  {Value: metaString(d.MetaData, "chunk_index")},
 					"page":         {Value: metaString(d.MetaData, "page")},
 					"source":       {Value: metaString(d.MetaData, "source")},
+					"repr":         {Value: metaString(d.MetaData, "repr")},
+					"content_id":   {Value: metaString(d.MetaData, "content_id")},
+					"updated_at":   {Value: metaString(d.MetaData, "updated_at")},
+					"indexed_at":   {Value: metaString(d.MetaData, "indexed_at")},
 				},
 			}, nil
 		},
@@ -163,7 +183,8 @@ func (s *redisVectorStore) ListChunks(ctx context.Context, docID string) ([]Inde
 	if docID == "" {
 		return nil, fmt.Errorf("doc_id is required")
 	}
-	filter := fmt.Sprintf("@doc_id:{%s}", escapeRedisTag(docID))
+	// 排除标题/摘要伴生向量，避免 chunk 列表重复
+	filter := fmt.Sprintf("@doc_id:{%s} -@repr:{%s}", escapeRedisTag(docID), escapeRedisTag(reprTitle))
 	raw, err := s.rdb.Do(ctx,
 		"FT.SEARCH", s.cfg.Redis.IndexName,
 		filter,
@@ -276,11 +297,15 @@ func (s *redisVectorStore) Retrieve(ctx context.Context, query string, filter *R
 		VectorField:  s.cfg.Redis.VectorField,
 		TopK:         topK,
 		Embedding:    s.embedder,
-		ReturnFields: []string{"content", "doc_id", "tenant_id", "user_id", "kb_id", "directory_id", "title", "format", "chunk_index", "page", "source", s.cfg.Redis.VectorField},
+		ReturnFields: []string{"content", "body", "doc_id", "tenant_id", "user_id", "kb_id", "directory_id", "title", "format", "chunk_index", "page", "source", "repr", "content_id", "updated_at", "indexed_at", s.cfg.Redis.VectorField},
 		DocumentConverter: func(ctx context.Context, doc redis.Document) (*schema.Document, error) {
+			content := doc.Fields["content"]
+			if body := strings.TrimSpace(doc.Fields["body"]); body != "" && strings.EqualFold(doc.Fields["repr"], reprTitle) {
+				content = body
+			}
 			return &schema.Document{
 				ID:      doc.ID,
-				Content: doc.Fields["content"],
+				Content: content,
 				MetaData: map[string]any{
 					"doc_id":       doc.Fields["doc_id"],
 					"tenant_id":    doc.Fields["tenant_id"],
@@ -292,6 +317,11 @@ func (s *redisVectorStore) Retrieve(ctx context.Context, query string, filter *R
 					"chunk_index":  doc.Fields["chunk_index"],
 					"page":         doc.Fields["page"],
 					"source":       doc.Fields["source"],
+					"repr":         doc.Fields["repr"],
+					"content_id":   doc.Fields["content_id"],
+					"body":         doc.Fields["body"],
+					"updated_at":   doc.Fields["updated_at"],
+					"indexed_at":   doc.Fields["indexed_at"],
 					"channel":      "dense",
 				},
 			}, nil
@@ -324,8 +354,8 @@ func buildRedisFilter(filter *RetrieveFilter) string {
 	if filter.UserID != "" {
 		parts = append(parts, fmt.Sprintf("@user_id:{%s}", escapeRedisTag(filter.UserID)))
 	}
-	if filter.KnowledgeBaseID != "" {
-		parts = append(parts, fmt.Sprintf("@kb_id:{%s}", escapeRedisTag(filter.KnowledgeBaseID)))
+	if kbFilter := redisKBFilter(filter); kbFilter != "" {
+		parts = append(parts, kbFilter)
 	}
 	if len(filter.DirectoryIDs) > 0 {
 		escaped := make([]string, 0, len(filter.DirectoryIDs))
@@ -356,7 +386,52 @@ func buildRedisFilter(filter *RetrieveFilter) string {
 			parts = append(parts, fmt.Sprintf("@format:{%s}", strings.Join(escaped, "|")))
 		}
 	}
+	if r := strings.TrimSpace(filter.Repr); r != "" {
+		parts = append(parts, fmt.Sprintf("@repr:{%s}", escapeRedisTag(r)))
+	}
+	if x := strings.TrimSpace(filter.ExcludeRepr); x != "" {
+		parts = append(parts, fmt.Sprintf("-@repr:{%s}", escapeRedisTag(x)))
+	}
 	return strings.Join(parts, " ")
+}
+
+func redisKBFilter(filter *RetrieveFilter) string {
+	ids := collectKnowledgeBaseIDs(filter)
+	if len(ids) == 0 {
+		return ""
+	}
+	escaped := make([]string, 0, len(ids))
+	for _, id := range ids {
+		escaped = append(escaped, escapeRedisTag(id))
+	}
+	if len(escaped) == 1 {
+		return fmt.Sprintf("@kb_id:{%s}", escaped[0])
+	}
+	return fmt.Sprintf("@kb_id:{%s}", strings.Join(escaped, "|"))
+}
+
+func collectKnowledgeBaseIDs(filter *RetrieveFilter) []string {
+	if filter == nil {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	out := make([]string, 0, 1+len(filter.KnowledgeBaseIDs))
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	add(filter.KnowledgeBaseID)
+	for _, id := range filter.KnowledgeBaseIDs {
+		add(id)
+	}
+	return out
 }
 
 func normalizeFormatFacet(v string) string {

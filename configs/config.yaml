@@ -112,6 +112,19 @@ rag:
   # 邻域扩展：命中小块后拼同文档前后 chunk 再进 prompt（无需重索引）
   neighbor_expand_enabled: true
   neighbor_window: 1
+  # 子问题分解：对比/多跳题拆子查询分路召回（额外 LLM；默认可与 routing 联用）
+  query_decompose_enabled: true
+  query_decompose_n: 3
+  query_decompose_timeout_seconds: 20
+  # Query routing：按意图开关 expand/decompose/hyde/hybrid，控延迟与费用
+  query_routing_enabled: true
+  query_routing_timeout_seconds: 10
+  # 多向量：索引额外写标题/摘要向量，检索 RRF（需重索引后完整生效）
+  multi_vector_enabled: true
+  # 时效 boost：按 updated_at/indexed_at 衰减加权（需重索引写入时间戳）
+  recency_boost_enabled: true
+  recency_weight: 0.3
+  recency_half_life_days: 30
   # 结构切分：PDF/PPTX 按页、XLSX 按工作表、MD/HTML 按标题；超长段再 Recursive
   structure_split_enabled: true
   # 引用后校验：清洗越界 [n]；可选仅保留被引用的 sources

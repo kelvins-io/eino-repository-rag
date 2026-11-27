@@ -269,6 +269,28 @@ type RAGConfig struct {
 	// NeighborWindow 左右各扩展的 chunk 数；0 表示默认 1
 	NeighborWindow int `yaml:"neighbor_window"`
 
+	// QueryDecomposeEnabled 子问题分解：对比/多跳题拆成子查询分路召回再 RRF
+	QueryDecomposeEnabled bool `yaml:"query_decompose_enabled"`
+	// QueryDecomposeN 子问题条数上限；0 表示默认 3
+	QueryDecomposeN int `yaml:"query_decompose_n"`
+	// QueryDecomposeTimeoutSeconds 分解 LLM 超时；0 表示复用 query_expand_timeout_seconds
+	QueryDecomposeTimeoutSeconds int `yaml:"query_decompose_timeout_seconds"`
+
+	// QueryRoutingEnabled 按意图路由：决定是否启用 expand / decompose / hyde / hybrid
+	QueryRoutingEnabled bool `yaml:"query_routing_enabled"`
+	// QueryRoutingTimeoutSeconds 路由 LLM 超时；0 表示 10s
+	QueryRoutingTimeoutSeconds int `yaml:"query_routing_timeout_seconds"`
+
+	// MultiVectorEnabled 索引时额外写入标题/摘要向量，检索时与正文向量 RRF（需重索引生效）
+	MultiVectorEnabled bool `yaml:"multi_vector_enabled"`
+
+	// RecencyBoostEnabled 按 updated_at/indexed_at 对融合分做时效加权
+	RecencyBoostEnabled bool `yaml:"recency_boost_enabled"`
+	// RecencyWeight 时效加成强度；score' = score * (1 + weight * decay)；0 表示默认 0.3
+	RecencyWeight float64 `yaml:"recency_weight"`
+	// RecencyHalfLifeDays 半衰期（天）；年龄每过 half_life，decay 约减半；0 表示默认 30
+	RecencyHalfLifeDays float64 `yaml:"recency_half_life_days"`
+
 	// StructureSplitEnabled 按页/工作表/标题做结构切分，超长段再 Recursive
 	StructureSplitEnabled bool `yaml:"structure_split_enabled"`
 	// CitationValidateEnabled 生成后校验 [n] 是否落在 sources 范围内，清洗幻觉引用
@@ -715,6 +737,21 @@ func (c *Config) setDefaults() {
 	}
 	if c.RAG.NeighborWindow <= 0 {
 		c.RAG.NeighborWindow = 1
+	}
+	if c.RAG.QueryDecomposeN <= 0 {
+		c.RAG.QueryDecomposeN = 3
+	}
+	if c.RAG.QueryDecomposeTimeoutSeconds <= 0 {
+		c.RAG.QueryDecomposeTimeoutSeconds = c.RAG.QueryExpandTimeoutSeconds
+	}
+	if c.RAG.QueryRoutingTimeoutSeconds <= 0 {
+		c.RAG.QueryRoutingTimeoutSeconds = 10
+	}
+	if c.RAG.RecencyWeight <= 0 {
+		c.RAG.RecencyWeight = 0.3
+	}
+	if c.RAG.RecencyHalfLifeDays <= 0 {
+		c.RAG.RecencyHalfLifeDays = 30
 	}
 	if c.RAG.OCR.APIKey == "" {
 		c.RAG.OCR.APIKey = c.Embedding.APIKey

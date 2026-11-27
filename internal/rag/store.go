@@ -20,9 +20,15 @@ type RetrieveFilter struct {
 	// UserID 可选：进一步按上传者收窄（私有 ACL）；共享知识库检索通常不填
 	UserID          string
 	KnowledgeBaseID string
-	DirectoryIDs    []string // 为空表示不按目录过滤；多个 ID 为 OR
+	// KnowledgeBaseIDs 跨 KB：多个 kb_id 为 OR；与 KnowledgeBaseID 并存时合并去重
+	KnowledgeBaseIDs []string
+	DirectoryIDs     []string // 为空表示不按目录过滤；多个 ID 为 OR
 	// Formats 文档格式 facet（pdf/docx/md/…）；空表示不过滤；多个为 OR
 	Formats []string
+	// Repr 向量表示：content / title；空表示不限（兼容旧索引）
+	Repr string
+	// ExcludeRepr 排除的表示（如检索正文时排除 title）
+	ExcludeRepr string
 }
 
 // VectorStore 向量索引抽象：支持 Redis / Milvus Lite 等后端切换

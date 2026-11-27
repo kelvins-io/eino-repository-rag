@@ -40,6 +40,8 @@ type Pipeline struct {
 	bm25       *redisBM25
 	reranker   Reranker
 	expander   QueryExpander
+	decomposer QueryDecomposer
+	router     QueryRouter
 	hyde       HyDEGenerator
 	docRepo    *repository.DocumentRepo
 	mem        *memory.Manager
@@ -125,15 +127,25 @@ func NewPipeline(
 	if cfg.RAG.QueryExpandEnabled {
 		expander = newLLMQueryExpander(chat, cfg.RAG.QueryExpandTimeoutSeconds)
 	}
+	var decomposer QueryDecomposer
+	if cfg.RAG.QueryDecomposeEnabled {
+		decomposer = newLLMQueryDecomposer(chat, cfg.RAG.QueryDecomposeTimeoutSeconds)
+	}
+	var router QueryRouter
+	if cfg.RAG.QueryRoutingEnabled {
+		router = newLLMQueryRouter(chat, cfg.RAG.QueryRoutingTimeoutSeconds)
+	}
 	var hyde HyDEGenerator
 	if cfg.RAG.HyDEEnabled {
 		hyde = newLLMHyDE(chat, cfg.RAG.HyDETimeoutSeconds)
 	}
 
-	logger.S().Infof("[rag] vector_index.provider=%s hybrid=%v rerank=%v query_expand=%v(n=%d) hyde=%v mmr=%v neighbor=%v(window=%d) structure_split=%v citation_validate=%v agent=%v ocr=%v model=%s chat_timeout=%s embed_timeout=%s rerank_timeout=%ds ocr_timeout=%ds expand_timeout=%ds summary_timeout=%ds embed_batch=%d embed_retries=%d embed_concurrency=%d",
+	logger.S().Infof("[rag] vector_index.provider=%s hybrid=%v rerank=%v query_expand=%v(n=%d) decompose=%v(n=%d) routing=%v hyde=%v mmr=%v neighbor=%v(window=%d) multi_vector=%v recency=%v structure_split=%v citation_validate=%v agent=%v ocr=%v model=%s chat_timeout=%s embed_timeout=%s rerank_timeout=%ds ocr_timeout=%ds expand_timeout=%ds summary_timeout=%ds embed_batch=%d embed_retries=%d embed_concurrency=%d",
 		cfg.VectorIndex.Provider, cfg.RAG.HybridEnabled, cfg.Rerank.Enabled,
 		cfg.RAG.QueryExpandEnabled, cfg.RAG.QueryExpandN,
+		cfg.RAG.QueryDecomposeEnabled, cfg.RAG.QueryDecomposeN, cfg.RAG.QueryRoutingEnabled,
 		cfg.RAG.HyDEEnabled, cfg.RAG.MMREnabled, cfg.RAG.NeighborExpandEnabled, cfg.RAG.NeighborWindow,
+		cfg.RAG.MultiVectorEnabled, cfg.RAG.RecencyBoostEnabled,
 		cfg.RAG.StructureSplitEnabled, cfg.RAG.CitationValidateEnabled, cfg.Agent.Enabled,
 		cfg.RAG.OCR.Enabled, cfg.RAG.OCR.Model,
 		chatTimeout, embTimeout, cfg.Rerank.TimeoutSeconds, cfg.RAG.OCR.TimeoutSeconds,
@@ -149,18 +161,20 @@ func NewPipeline(
 	}
 
 	p := &Pipeline{
-		cfg:      cfg,
-		embedder: emb,
-		chat:     chat,
-		toolChat: chat, // openai.ChatModel 实现 ToolCallingChatModel
-		splitter: splitter,
-		store:    store,
-		bm25:     bm25,
-		reranker: reranker,
-		expander: expander,
-		hyde:     hyde,
-		docRepo:  docRepo,
-		mem:      mem,
+		cfg:        cfg,
+		embedder:   emb,
+		chat:       chat,
+		toolChat:   chat, // openai.ChatModel 实现 ToolCallingChatModel
+		splitter:   splitter,
+		store:      store,
+		bm25:       bm25,
+		reranker:   reranker,
+		expander:   expander,
+		decomposer: decomposer,
+		router:     router,
+		hyde:       hyde,
+		docRepo:    docRepo,
+		mem:        mem,
 	}
 	p.indexQueue = NewIndexQueue(cfg, rdb, p, docRepo)
 	return p, nil
@@ -225,6 +239,12 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 		return fmt.Errorf("split document: %s", errMsg)
 	}
 
+	indexedAt := strconv.FormatInt(time.Now().Unix(), 10)
+	updatedAt := indexedAt
+	if !doc.UpdatedAt.IsZero() {
+		updatedAt = strconv.FormatInt(doc.UpdatedAt.Unix(), 10)
+	}
+	storeDocs := make([]*schema.Document, 0, len(chunks)*2)
 	for i, chunk := range chunks {
 		chunk.ID = fmt.Sprintf("%d-%d-%s", doc.ID, i, uuid.NewString()[:8])
 		if chunk.MetaData == nil {
@@ -237,6 +257,9 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 		chunk.MetaData["directory_id"] = ptrUintToMeta(doc.DirectoryID)
 		chunk.MetaData["title"] = doc.Title
 		chunk.MetaData["format"] = parsed.Format
+		chunk.MetaData["repr"] = reprContent
+		chunk.MetaData["updated_at"] = updatedAt
+		chunk.MetaData["indexed_at"] = indexedAt
 		if src := strings.TrimSpace(doc.Source); src != "" {
 			chunk.MetaData["source"] = src
 		}
@@ -244,6 +267,12 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 		if page := metaInt(chunk.MetaData, "page"); page <= 0 {
 			if page = inferPageFromContent(chunk.Content); page > 0 {
 				chunk.MetaData["page"] = page
+			}
+		}
+		storeDocs = append(storeDocs, chunk)
+		if p.cfg.RAG.MultiVectorEnabled {
+			if titleDoc := buildTitleCompanion(chunk); titleDoc != nil {
+				storeDocs = append(storeDocs, titleDoc)
 			}
 		}
 	}
@@ -261,12 +290,14 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 		}
 	}
 
-	logger.S().Infof("[rag] indexing document id=%d format=%s chunks=%d", docID, parsed.Format, len(chunks))
-	if err := p.store.Store(ctx, chunks); err != nil {
+	logger.S().Infof("[rag] indexing document id=%d format=%s chunks=%d store_docs=%d multi_vector=%v",
+		docID, parsed.Format, len(chunks), len(storeDocs), p.cfg.RAG.MultiVectorEnabled)
+	if err := p.store.Store(ctx, storeDocs); err != nil {
 		p.failDocument(ctx, docID, err.Error())
 		return err
 	}
 	if p.bm25 != nil {
+		// BM25 只索引正文，避免标题伴生向量重复占分
 		if err := p.bm25.Upsert(ctx, chunks); err != nil {
 			p.failDocument(ctx, docID, err.Error())
 			return fmt.Errorf("bm25 upsert: %w", err)
@@ -362,7 +393,9 @@ type QueryRequest struct {
 	SessionID       string `json:"session_id"`
 	Query           string `json:"query"`
 	KnowledgeBaseID uint   `json:"knowledge_base_id"`
-	DirectoryID     *uint  `json:"directory_id"`
+	// KnowledgeBaseIDs 跨 KB 融合；与 knowledge_base_id 合并去重后各路召回再 RRF
+	KnowledgeBaseIDs []uint `json:"knowledge_base_ids,omitempty"`
+	DirectoryID      *uint  `json:"directory_id"`
 	// Formats 可选文档格式 facet（pdf/docx/md/…）；空表示不过滤
 	Formats []string `json:"formats,omitempty"`
 	// Filter 由 service 层组装（含目录子孙展开），handler 可不传
@@ -546,21 +579,44 @@ func (p *Pipeline) Retrieve(ctx context.Context, query string, filter *RetrieveF
 	return p.retrieve(ctx, query, filter)
 }
 
-// retrieve 可选 Expand/HyDE 多路 → Dense(+BM25/RRF) → 跨路 RRF →（可选）MMR →（可选）Rerank → TopK →（可选）邻域扩展
+// retrieve 可选 Routing → Expand/Decompose/HyDE 多路 →（跨 KB）Dense(+标题向量/BM25/RRF) → 跨路 RRF → 时效 → MMR → Rerank → TopK → 邻域
 func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveFilter) ([]*schema.Document, error) {
 	topK := p.cfg.RAG.TopK
 	if topK <= 0 {
 		topK = 5
 	}
-	needPool := p.cfg.RAG.HybridEnabled || p.cfg.Rerank.Enabled || p.cfg.RAG.QueryExpandEnabled ||
-		p.cfg.RAG.HyDEEnabled || p.cfg.RAG.MMREnabled
+	plan := defaultRetrievePlan(
+		p.cfg.RAG.QueryExpandEnabled,
+		p.cfg.RAG.QueryDecomposeEnabled,
+		p.cfg.RAG.HyDEEnabled,
+		p.cfg.RAG.HybridEnabled,
+	)
+	if p.cfg.RAG.QueryRoutingEnabled {
+		if p.router != nil {
+			routed, rerr := p.router.Route(ctx, query, plan)
+			if rerr != nil {
+				logger.S().Warnf("[rag] query routing failed, use heuristic: %v", rerr)
+				plan = planFromIntent(heuristicIntent(query), plan)
+			} else {
+				plan = routed
+			}
+		} else {
+			plan = planFromIntent(heuristicIntent(query), plan)
+		}
+		logger.S().Infof("[rag] query routing intent=%s expand=%v decompose=%v hyde=%v hybrid=%v",
+			plan.Intent, plan.UseExpand, plan.UseDecompose, plan.UseHyDE, plan.UseHybrid)
+	}
+
+	needPool := plan.UseHybrid || p.cfg.Rerank.Enabled || plan.UseExpand || plan.UseDecompose ||
+		plan.UseHyDE || p.cfg.RAG.MMREnabled || p.cfg.RAG.MultiVectorEnabled ||
+		len(collectKnowledgeBaseIDs(filter)) > 1
 	poolK := topK
 	if needPool {
 		poolK = candidateK(topK, p.cfg.RAG.CandidateK)
 	}
 
 	queries := []string{strings.TrimSpace(query)}
-	if p.cfg.RAG.QueryExpandEnabled && p.expander != nil {
+	if plan.UseExpand && p.expander != nil {
 		n := p.cfg.RAG.QueryExpandN
 		if n <= 0 {
 			n = 2
@@ -573,7 +629,20 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 			logger.S().Infof("[rag] query expand original=%q variants=%v", query, variants)
 		}
 	}
-	if p.cfg.RAG.HyDEEnabled && p.hyde != nil {
+	if plan.UseDecompose && p.decomposer != nil {
+		n := p.cfg.RAG.QueryDecomposeN
+		if n <= 0 {
+			n = 3
+		}
+		subs, derr := p.decomposer.Decompose(ctx, query, n)
+		if derr != nil {
+			logger.S().Warnf("[rag] query decompose failed, skip: %v", derr)
+		} else if len(subs) > 0 {
+			queries = dedupeQueries("", append(queries, subs...))
+			logger.S().Infof("[rag] query decompose subquestions=%v", subs)
+		}
+	}
+	if plan.UseHyDE && p.hyde != nil {
 		hypo, herr := p.hyde.Generate(ctx, query)
 		if herr != nil {
 			logger.S().Warnf("[rag] hyde failed, skip: %v", herr)
@@ -583,14 +652,35 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 		}
 	}
 
-	lists := make([][]*schema.Document, 0, len(queries))
+	kbTargets := collectKnowledgeBaseIDs(filter)
+	kbPathN := len(kbTargets)
+	if kbPathN < 1 {
+		kbPathN = 1
+	}
+	lists := make([][]*schema.Document, 0, len(queries)*kbPathN)
 	for _, q := range queries {
-		docs, err := p.retrieveOne(ctx, q, filter, poolK)
-		if err != nil {
-			return nil, err
+		if len(kbTargets) <= 1 {
+			docs, err := p.retrieveOne(ctx, q, filter, poolK, plan.UseHybrid)
+			if err != nil {
+				return nil, err
+			}
+			if len(docs) > 0 {
+				lists = append(lists, docs)
+			}
+			continue
 		}
-		if len(docs) > 0 {
-			lists = append(lists, docs)
+		// 跨 KB：各 kb 独立召回再 RRF
+		for _, kb := range kbTargets {
+			f := cloneRetrieveFilter(filter)
+			f.KnowledgeBaseID = kb
+			f.KnowledgeBaseIDs = nil
+			docs, err := p.retrieveOne(ctx, q, f, poolK, plan.UseHybrid)
+			if err != nil {
+				return nil, err
+			}
+			if len(docs) > 0 {
+				lists = append(lists, docs)
+			}
 		}
 	}
 	if len(lists) == 0 {
@@ -600,7 +690,13 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 	fused := lists[0]
 	if len(lists) > 1 {
 		fused = fuseRRF(lists, p.cfg.RAG.RRFK)
-		logger.S().Infof("[rag] multi-query fuse paths=%d fused=%d", len(lists), len(fused))
+		logger.S().Infof("[rag] multi-query fuse paths=%d fused=%d kb_targets=%d", len(lists), len(fused), len(kbTargets))
+	}
+
+	if p.cfg.RAG.RecencyBoostEnabled && len(fused) > 0 {
+		before := len(fused)
+		fused = applyRecencyBoost(fused, p.cfg.RAG.RecencyWeight, p.cfg.RAG.RecencyHalfLifeDays, time.Now())
+		logger.S().Infof("[rag] recency boost docs=%d weight=%.2f half_life=%.0fd", before, p.cfg.RAG.RecencyWeight, p.cfg.RAG.RecencyHalfLifeDays)
 	}
 
 	candidates := truncateDocs(fused, poolK)
@@ -625,7 +721,7 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 		if rerankTopN <= 0 {
 			rerankTopN = topK
 		}
-		// 重排始终用原始用户问题，避免改写/HyDE 偏移意图
+		// 重排始终用原始用户问题，避免改写/HyDE/分解偏移意图
 		reranked, rerr := p.reranker.Rerank(ctx, query, candidates, rerankTopN)
 		if rerr != nil {
 			logger.S().Warnf("[rag] rerank failed, fallback fused top_k: %v", rerr)
@@ -646,20 +742,70 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 	return result, nil
 }
 
-// retrieveOne 单路：稠密召回 →（可选）BM25 + RRF
-func (p *Pipeline) retrieveOne(ctx context.Context, query string, filter *RetrieveFilter, poolK int) ([]*schema.Document, error) {
-	dense, err := p.store.Retrieve(ctx, query, filter, poolK)
+func cloneRetrieveFilter(f *RetrieveFilter) *RetrieveFilter {
+	if f == nil {
+		return &RetrieveFilter{}
+	}
+	out := *f
+	if f.KnowledgeBaseIDs != nil {
+		out.KnowledgeBaseIDs = append([]string(nil), f.KnowledgeBaseIDs...)
+	}
+	if f.DirectoryIDs != nil {
+		out.DirectoryIDs = append([]string(nil), f.DirectoryIDs...)
+	}
+	if f.Formats != nil {
+		out.Formats = append([]string(nil), f.Formats...)
+	}
+	return &out
+}
+
+// retrieveOne 单路：稠密（可选标题多向量）→（可选）BM25 + RRF
+func (p *Pipeline) retrieveOne(ctx context.Context, query string, filter *RetrieveFilter, poolK int, useHybrid bool) ([]*schema.Document, error) {
+	contentFilter := cloneRetrieveFilter(filter)
+	if p.cfg.RAG.MultiVectorEnabled {
+		contentFilter.ExcludeRepr = reprTitle
+		contentFilter.Repr = ""
+	}
+	dense, err := p.store.Retrieve(ctx, query, contentFilter, poolK)
 	if err != nil {
 		return nil, err
 	}
 
+	lists := make([][]*schema.Document, 0, 3)
+	if len(dense) > 0 {
+		lists = append(lists, dense)
+	}
+
+	if p.cfg.RAG.MultiVectorEnabled {
+		titleFilter := cloneRetrieveFilter(filter)
+		titleFilter.Repr = reprTitle
+		titleFilter.ExcludeRepr = ""
+		titleHits, terr := p.store.Retrieve(ctx, query, titleFilter, poolK)
+		if terr != nil {
+			logger.S().Warnf("[rag] title-vector retrieve failed, skip: %v", terr)
+		} else if len(titleHits) > 0 {
+			normalized := normalizeTitleHits(titleHits)
+			lists = append(lists, normalized)
+			logger.S().Infof("[rag] multi-vector title hits=%d", len(normalized))
+		}
+	}
+
 	fused := dense
-	if p.cfg.RAG.HybridEnabled && p.bm25 != nil {
-		sparse, serr := p.bm25.Search(ctx, query, filter, poolK)
+	if len(lists) > 1 {
+		fused = fuseRRF(lists, p.cfg.RAG.RRFK)
+	} else if len(lists) == 1 {
+		fused = lists[0]
+	}
+
+	if useHybrid && p.bm25 != nil {
+		sparseFilter := cloneRetrieveFilter(filter)
+		sparseFilter.Repr = ""
+		sparseFilter.ExcludeRepr = ""
+		sparse, serr := p.bm25.Search(ctx, query, sparseFilter, poolK)
 		if serr != nil {
 			logger.S().Warnf("[rag] bm25 search failed, fallback dense-only: %v", serr)
 		} else if len(sparse) > 0 {
-			fused = fuseRRF([][]*schema.Document{dense, sparse}, p.cfg.RAG.RRFK)
+			fused = fuseRRF([][]*schema.Document{fused, sparse}, p.cfg.RAG.RRFK)
 			logger.S().Infof("[rag] hybrid fuse dense=%d bm25=%d fused=%d", len(dense), len(sparse), len(fused))
 		}
 	}

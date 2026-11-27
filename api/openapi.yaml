@@ -2423,6 +2423,12 @@ components:
         knowledge_base_id:
           type: integer
           format: int64
+        knowledge_base_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: 跨知识库融合检索；与 knowledge_base_id 合并去重后各 KB 独立召回再 RRF
         directory_id:
           type: integer
           format: int64

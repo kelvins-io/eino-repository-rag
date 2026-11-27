@@ -95,6 +95,15 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 	if c.RAG.HyDETimeoutSeconds != c.RAG.QueryExpandTimeoutSeconds {
 		t.Fatalf("hyde timeout=%d expand=%d", c.RAG.HyDETimeoutSeconds, c.RAG.QueryExpandTimeoutSeconds)
 	}
+	if c.RAG.QueryDecomposeN != 3 || c.RAG.QueryDecomposeTimeoutSeconds != c.RAG.QueryExpandTimeoutSeconds {
+		t.Fatalf("decompose n=%d timeout=%d", c.RAG.QueryDecomposeN, c.RAG.QueryDecomposeTimeoutSeconds)
+	}
+	if c.RAG.QueryRoutingTimeoutSeconds != 10 {
+		t.Fatalf("routing timeout=%d", c.RAG.QueryRoutingTimeoutSeconds)
+	}
+	if c.RAG.RecencyWeight != 0.3 || c.RAG.RecencyHalfLifeDays != 30 {
+		t.Fatalf("recency weight=%v half_life=%v", c.RAG.RecencyWeight, c.RAG.RecencyHalfLifeDays)
+	}
 }
 
 func TestApplyEnvOverridesTimeouts(t *testing.T) {

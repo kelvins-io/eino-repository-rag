@@ -40,3 +40,28 @@ func TestBuildRedisFilterFormats(t *testing.T) {
 		t.Fatalf("milvus filter=%q", mf)
 	}
 }
+
+func TestBuildRedisFilterCrossKBAndRepr(t *testing.T) {
+	f := buildRedisFilter(&RetrieveFilter{
+		TenantID:         "1",
+		KnowledgeBaseID:  "2",
+		KnowledgeBaseIDs: []string{"3", "2"},
+		ExcludeRepr:      "title",
+	})
+	if !strings.Contains(f, "@kb_id:{2|3}") && !strings.Contains(f, "@kb_id:{3|2}") {
+		t.Fatalf("kb filter=%q", f)
+	}
+	if !strings.Contains(f, "-@repr:{title}") {
+		t.Fatalf("exclude repr missing: %q", f)
+	}
+	mf := buildMilvusFilter(&RetrieveFilter{
+		KnowledgeBaseIDs: []string{"8", "9"},
+		Repr:             "title",
+	})
+	if !strings.Contains(mf, `metadata["kb_id"] == "8"`) || !strings.Contains(mf, `metadata["kb_id"] == "9"`) {
+		t.Fatalf("milvus kb=%q", mf)
+	}
+	if !strings.Contains(mf, `metadata["repr"] == "title"`) {
+		t.Fatalf("milvus repr=%q", mf)
+	}
+}

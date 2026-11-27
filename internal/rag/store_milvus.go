@@ -154,6 +154,12 @@ func (s *milvusVectorStore) ListChunks(ctx context.Context, docID string) ([]Ind
 		if raw := columnBytes(metaCol, i); len(raw) > 0 {
 			_ = json.Unmarshal(raw, &meta)
 		}
+		if isTitleRepr(meta) {
+			continue
+		}
+		if body := metaString(meta, "body"); body != "" && content == "" {
+			content = body
+		}
 		out = append(out, IndexedChunk{
 			ChunkIndex: metaInt(meta, "chunk_index"),
 			Content:    content,
@@ -240,8 +246,8 @@ func buildMilvusFilter(filter *RetrieveFilter) string {
 	if filter.UserID != "" {
 		parts = append(parts, fmt.Sprintf(`metadata["user_id"] == %q`, filter.UserID))
 	}
-	if filter.KnowledgeBaseID != "" {
-		parts = append(parts, fmt.Sprintf(`metadata["kb_id"] == %q`, filter.KnowledgeBaseID))
+	if kbFilter := milvusKBFilter(filter); kbFilter != "" {
+		parts = append(parts, kbFilter)
 	}
 	if len(filter.DirectoryIDs) == 1 {
 		parts = append(parts, fmt.Sprintf(`metadata["directory_id"] == %q`, filter.DirectoryIDs[0]))
@@ -268,7 +274,28 @@ func buildMilvusFilter(filter *RetrieveFilter) string {
 		}
 		parts = append(parts, "("+strings.Join(ors, " or ")+")")
 	}
+	if r := strings.TrimSpace(filter.Repr); r != "" {
+		parts = append(parts, fmt.Sprintf(`metadata["repr"] == %q`, r))
+	}
+	if x := strings.TrimSpace(filter.ExcludeRepr); x != "" {
+		parts = append(parts, fmt.Sprintf(`metadata["repr"] != %q`, x))
+	}
 	return strings.Join(parts, " and ")
+}
+
+func milvusKBFilter(filter *RetrieveFilter) string {
+	ids := collectKnowledgeBaseIDs(filter)
+	if len(ids) == 0 {
+		return ""
+	}
+	if len(ids) == 1 {
+		return fmt.Sprintf(`metadata["kb_id"] == %q`, ids[0])
+	}
+	ors := make([]string, 0, len(ids))
+	for _, id := range ids {
+		ors = append(ors, fmt.Sprintf(`metadata["kb_id"] == %q`, id))
+	}
+	return "(" + strings.Join(ors, " or ") + ")"
 }
 
 func (s *milvusVectorStore) Close(ctx context.Context) error {
