@@ -1065,6 +1065,21 @@ func (s *KnowledgeService) prepareQueryRequest(req *rag.QueryRequest) error {
 			filter.DirectoryIDs = append(filter.DirectoryIDs, strconv.FormatUint(uint64(id), 10))
 		}
 	}
+	if len(req.Formats) > 0 {
+		seen := make(map[string]struct{}, len(req.Formats))
+		for _, f := range req.Formats {
+			f = strings.ToLower(strings.TrimSpace(f))
+			f = strings.TrimPrefix(f, ".")
+			if f == "" {
+				continue
+			}
+			if _, ok := seen[f]; ok {
+				continue
+			}
+			seen[f] = struct{}{}
+			filter.Formats = append(filter.Formats, f)
+		}
+	}
 	req.Filter = filter
 	return nil
 }

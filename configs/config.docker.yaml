@@ -92,6 +92,12 @@ rag:
   query_expand_enabled: true
   query_expand_n: 2
   query_expand_timeout_seconds: 20
+  hyde_enabled: false
+  hyde_timeout_seconds: 20
+  mmr_enabled: true
+  mmr_lambda: 0.5
+  neighbor_expand_enabled: true
+  neighbor_window: 1
   structure_split_enabled: true
   citation_validate_enabled: true
   citation_filter_sources: false

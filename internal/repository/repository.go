@@ -52,7 +52,40 @@ func NewPostgres(cfg config.PostgresConfig) (*gorm.DB, error) {
 	if err := MigrateIndexBuilds(db); err != nil {
 		return nil, fmt.Errorf("migrate index builds: %w", err)
 	}
+	if err := MigrateDocumentSyncColumns(db); err != nil {
+		return nil, fmt.Errorf("migrate document sync columns: %w", err)
+	}
 	return db, nil
+}
+
+// MigrateDocumentSyncColumns 修复 Gorm 默认将 ETag 建成 e_tag 的历史列名。
+func MigrateDocumentSyncColumns(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	return db.Exec(`
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'documents' AND column_name = 'e_tag'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'documents' AND column_name = 'etag'
+  ) THEN
+    ALTER TABLE documents RENAME COLUMN e_tag TO etag;
+  ELSIF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'documents' AND column_name = 'e_tag'
+  ) AND EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'documents' AND column_name = 'etag'
+  ) THEN
+    -- AutoMigrate 已建 etag 时丢弃遗留 e_tag
+    ALTER TABLE documents DROP COLUMN e_tag;
+  END IF;
+END $$;
+`).Error
 }
 
 type DocumentListFilter struct {

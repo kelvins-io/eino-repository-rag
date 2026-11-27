@@ -252,6 +252,22 @@ func buildMilvusFilter(filter *RetrieveFilter) string {
 		}
 		parts = append(parts, "("+strings.Join(ors, " or ")+")")
 	}
+	formats := make([]string, 0, len(filter.Formats))
+	for _, f := range filter.Formats {
+		f = normalizeFormatFacet(f)
+		if f != "" {
+			formats = append(formats, f)
+		}
+	}
+	if len(formats) == 1 {
+		parts = append(parts, fmt.Sprintf(`metadata["format"] == %q`, formats[0]))
+	} else if len(formats) > 1 {
+		ors := make([]string, 0, len(formats))
+		for _, f := range formats {
+			ors = append(ors, fmt.Sprintf(`metadata["format"] == %q`, f))
+		}
+		parts = append(parts, "("+strings.Join(ors, " or ")+")")
+	}
 	return strings.Join(parts, " and ")
 }
 

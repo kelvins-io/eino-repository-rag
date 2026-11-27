@@ -103,6 +103,15 @@ rag:
   query_expand_enabled: true
   query_expand_n: 2
   query_expand_timeout_seconds: 20
+  # HyDE：假想答案 embed 作为额外召回一路（额外 LLM 调用；默认关）
+  hyde_enabled: false
+  hyde_timeout_seconds: 20
+  # MMR：融合候选多样性选择（lambda 越大越偏相关）
+  mmr_enabled: true
+  mmr_lambda: 0.5
+  # 邻域扩展：命中小块后拼同文档前后 chunk 再进 prompt（无需重索引）
+  neighbor_expand_enabled: true
+  neighbor_window: 1
   # 结构切分：PDF/PPTX 按页、XLSX 按工作表、MD/HTML 按标题；超长段再 Recursive
   structure_split_enabled: true
   # 引用后校验：清洗越界 [n]；可选仅保留被引用的 sources

@@ -2428,6 +2428,11 @@ components:
           format: int64
           nullable: true
           description: 检索该目录及其子目录
+        formats:
+          type: array
+          items:
+            type: string
+          description: 可选文档格式 facet（pdf/docx/markdown|md/html/xlsx/pptx/image 等）；多个为 OR；省略则不过滤
     SourceDocument:
       type: object
       required: [id, chunk_index, content]

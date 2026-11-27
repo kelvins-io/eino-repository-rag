@@ -68,7 +68,8 @@ type Document struct {
 	// SyncEnabled 是否参与链接增量同步（Cron/Webhook/手动 sync）。链接导入默认 true；纯上传为 false。
 	SyncEnabled bool `gorm:"not null;default:false;index" json:"sync_enabled"`
 	// ETag / LastModified 条件 GET 缓存（直链）；有道等无稳定头时可为空。
-	ETag         string `gorm:"size:512;not null;default:''" json:"etag,omitempty"`
+	// column:etag 避免默认命名把 ETag 落成 e_tag。
+	ETag         string `gorm:"column:etag;size:512;not null;default:''" json:"etag,omitempty"`
 	LastModified string `gorm:"size:128;not null;default:''" json:"last_modified,omitempty"`
 	// LastCheckedAt 上次同步探测时间（含 304 / 内容未变）。
 	LastCheckedAt *time.Time `json:"last_checked_at,omitempty"`

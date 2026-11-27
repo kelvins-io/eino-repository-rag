@@ -40,6 +40,7 @@ type Pipeline struct {
 	bm25       *redisBM25
 	reranker   Reranker
 	expander   QueryExpander
+	hyde       HyDEGenerator
 	docRepo    *repository.DocumentRepo
 	mem        *memory.Manager
 	retrieval  retrievalHitWriter
@@ -124,10 +125,15 @@ func NewPipeline(
 	if cfg.RAG.QueryExpandEnabled {
 		expander = newLLMQueryExpander(chat, cfg.RAG.QueryExpandTimeoutSeconds)
 	}
+	var hyde HyDEGenerator
+	if cfg.RAG.HyDEEnabled {
+		hyde = newLLMHyDE(chat, cfg.RAG.HyDETimeoutSeconds)
+	}
 
-	logger.S().Infof("[rag] vector_index.provider=%s hybrid=%v rerank=%v query_expand=%v(n=%d) structure_split=%v citation_validate=%v agent=%v ocr=%v model=%s chat_timeout=%s embed_timeout=%s rerank_timeout=%ds ocr_timeout=%ds expand_timeout=%ds summary_timeout=%ds embed_batch=%d embed_retries=%d embed_concurrency=%d",
+	logger.S().Infof("[rag] vector_index.provider=%s hybrid=%v rerank=%v query_expand=%v(n=%d) hyde=%v mmr=%v neighbor=%v(window=%d) structure_split=%v citation_validate=%v agent=%v ocr=%v model=%s chat_timeout=%s embed_timeout=%s rerank_timeout=%ds ocr_timeout=%ds expand_timeout=%ds summary_timeout=%ds embed_batch=%d embed_retries=%d embed_concurrency=%d",
 		cfg.VectorIndex.Provider, cfg.RAG.HybridEnabled, cfg.Rerank.Enabled,
 		cfg.RAG.QueryExpandEnabled, cfg.RAG.QueryExpandN,
+		cfg.RAG.HyDEEnabled, cfg.RAG.MMREnabled, cfg.RAG.NeighborExpandEnabled, cfg.RAG.NeighborWindow,
 		cfg.RAG.StructureSplitEnabled, cfg.RAG.CitationValidateEnabled, cfg.Agent.Enabled,
 		cfg.RAG.OCR.Enabled, cfg.RAG.OCR.Model,
 		chatTimeout, embTimeout, cfg.Rerank.TimeoutSeconds, cfg.RAG.OCR.TimeoutSeconds,
@@ -152,6 +158,7 @@ func NewPipeline(
 		bm25:     bm25,
 		reranker: reranker,
 		expander: expander,
+		hyde:     hyde,
 		docRepo:  docRepo,
 		mem:      mem,
 	}
@@ -356,6 +363,8 @@ type QueryRequest struct {
 	Query           string `json:"query"`
 	KnowledgeBaseID uint   `json:"knowledge_base_id"`
 	DirectoryID     *uint  `json:"directory_id"`
+	// Formats 可选文档格式 facet（pdf/docx/md/…）；空表示不过滤
+	Formats []string `json:"formats,omitempty"`
 	// Filter 由 service 层组装（含目录子孙展开），handler 可不传
 	Filter *RetrieveFilter `json:"-"`
 }
@@ -537,13 +546,14 @@ func (p *Pipeline) Retrieve(ctx context.Context, query string, filter *RetrieveF
 	return p.retrieve(ctx, query, filter)
 }
 
-// retrieve 可选 Query 改写多路召回 → 每路 Dense(+BM25/RRF) → 跨路 RRF →（可选）Rerank → TopK
+// retrieve 可选 Expand/HyDE 多路 → Dense(+BM25/RRF) → 跨路 RRF →（可选）MMR →（可选）Rerank → TopK →（可选）邻域扩展
 func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveFilter) ([]*schema.Document, error) {
 	topK := p.cfg.RAG.TopK
 	if topK <= 0 {
 		topK = 5
 	}
-	needPool := p.cfg.RAG.HybridEnabled || p.cfg.Rerank.Enabled || p.cfg.RAG.QueryExpandEnabled
+	needPool := p.cfg.RAG.HybridEnabled || p.cfg.Rerank.Enabled || p.cfg.RAG.QueryExpandEnabled ||
+		p.cfg.RAG.HyDEEnabled || p.cfg.RAG.MMREnabled
 	poolK := topK
 	if needPool {
 		poolK = candidateK(topK, p.cfg.RAG.CandidateK)
@@ -561,6 +571,15 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 		} else if len(variants) > 0 {
 			queries = buildExpandQueries(query, variants)
 			logger.S().Infof("[rag] query expand original=%q variants=%v", query, variants)
+		}
+	}
+	if p.cfg.RAG.HyDEEnabled && p.hyde != nil {
+		hypo, herr := p.hyde.Generate(ctx, query)
+		if herr != nil {
+			logger.S().Warnf("[rag] hyde failed, skip: %v", herr)
+		} else if strings.TrimSpace(hypo) != "" {
+			queries = dedupeQueries("", append(queries, hypo))
+			logger.S().Infof("[rag] hyde appended chars=%d", len(hypo))
 		}
 	}
 
@@ -584,23 +603,47 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 		logger.S().Infof("[rag] multi-query fuse paths=%d fused=%d", len(lists), len(fused))
 	}
 
-	if p.cfg.Rerank.Enabled && p.reranker != nil && len(fused) > 0 {
+	candidates := truncateDocs(fused, poolK)
+
+	if p.cfg.RAG.MMREnabled && len(candidates) > 0 {
+		mmrK := topK
+		if p.cfg.Rerank.Enabled && p.reranker != nil {
+			mmrK = poolK
+		}
+		mmrDocs, merr := selectMMR(ctx, p.embedder, query, candidates, mmrK, p.cfg.RAG.MMRLambda)
+		if merr != nil {
+			logger.S().Warnf("[rag] mmr failed, skip: %v", merr)
+		} else if len(mmrDocs) > 0 {
+			logger.S().Infof("[rag] mmr candidates=%d -> %d lambda=%.2f", len(candidates), len(mmrDocs), p.cfg.RAG.MMRLambda)
+			candidates = mmrDocs
+		}
+	}
+
+	var result []*schema.Document
+	if p.cfg.Rerank.Enabled && p.reranker != nil && len(candidates) > 0 {
 		rerankTopN := p.cfg.Rerank.TopN
 		if rerankTopN <= 0 {
 			rerankTopN = topK
 		}
-		// 重排始终用原始用户问题，避免改写偏移意图
-		candidates := truncateDocs(fused, poolK)
+		// 重排始终用原始用户问题，避免改写/HyDE 偏移意图
 		reranked, rerr := p.reranker.Rerank(ctx, query, candidates, rerankTopN)
 		if rerr != nil {
 			logger.S().Warnf("[rag] rerank failed, fallback fused top_k: %v", rerr)
-			return truncateDocs(fused, topK), nil
+			result = truncateDocs(candidates, topK)
+		} else {
+			logger.S().Infof("[rag] reranked candidates=%d -> %d", len(candidates), len(reranked))
+			result = reranked
 		}
-		logger.S().Infof("[rag] reranked candidates=%d -> %d", len(candidates), len(reranked))
-		return reranked, nil
+	} else {
+		result = truncateDocs(candidates, topK)
 	}
 
-	return truncateDocs(fused, topK), nil
+	if p.cfg.RAG.NeighborExpandEnabled && len(result) > 0 {
+		before := len(result)
+		result = p.expandNeighborContext(ctx, result, p.cfg.RAG.NeighborWindow)
+		logger.S().Infof("[rag] neighbor expand docs=%d window=%d", before, p.cfg.RAG.NeighborWindow)
+	}
+	return result, nil
 }
 
 // retrieveOne 单路：稠密召回 →（可选）BM25 + RRF

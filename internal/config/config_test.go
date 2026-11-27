@@ -89,6 +89,12 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 		t.Fatalf("sync defaults interval=%d batch=%d ttl=%d",
 			c.Sync.IntervalMinutes, c.Sync.BatchSize, c.Sync.InflightTTLSeconds)
 	}
+	if c.RAG.MMRLambda != 0.5 || c.RAG.NeighborWindow != 1 {
+		t.Fatalf("rag mmr/neighbor defaults lambda=%v window=%d", c.RAG.MMRLambda, c.RAG.NeighborWindow)
+	}
+	if c.RAG.HyDETimeoutSeconds != c.RAG.QueryExpandTimeoutSeconds {
+		t.Fatalf("hyde timeout=%d expand=%d", c.RAG.HyDETimeoutSeconds, c.RAG.QueryExpandTimeoutSeconds)
+	}
 }
 
 func TestApplyEnvOverridesTimeouts(t *testing.T) {

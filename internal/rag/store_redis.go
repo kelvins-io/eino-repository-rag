@@ -341,7 +341,39 @@ func buildRedisFilter(filter *RetrieveFilter) string {
 			parts = append(parts, fmt.Sprintf("@directory_id:{%s}", strings.Join(escaped, "|")))
 		}
 	}
+	if len(filter.Formats) > 0 {
+		escaped := make([]string, 0, len(filter.Formats))
+		for _, f := range filter.Formats {
+			f = normalizeFormatFacet(f)
+			if f == "" {
+				continue
+			}
+			escaped = append(escaped, escapeRedisTag(f))
+		}
+		if len(escaped) == 1 {
+			parts = append(parts, fmt.Sprintf("@format:{%s}", escaped[0]))
+		} else if len(escaped) > 1 {
+			parts = append(parts, fmt.Sprintf("@format:{%s}", strings.Join(escaped, "|")))
+		}
+	}
 	return strings.Join(parts, " ")
+}
+
+func normalizeFormatFacet(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	v = strings.TrimPrefix(v, ".")
+	switch v {
+	case "md", "markdown":
+		return "markdown"
+	case "htm", "html":
+		return "html"
+	case "jpg", "jpeg":
+		return "image"
+	case "png", "webp", "gif", "bmp", "tif", "tiff", "image":
+		return "image"
+	default:
+		return v
+	}
 }
 
 func escapeRedisTag(v string) string {

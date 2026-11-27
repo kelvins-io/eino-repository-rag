@@ -254,6 +254,21 @@ type RAGConfig struct {
 	// QueryExpandTimeoutSeconds 改写 LLM 超时；0 表示 20s
 	QueryExpandTimeoutSeconds int `yaml:"query_expand_timeout_seconds"`
 
+	// HyDEEnabled 用 LLM 生成假想答案再 embed 检索，作为额外召回一路（与原问/改写 RRF）
+	HyDEEnabled bool `yaml:"hyde_enabled"`
+	// HyDETimeoutSeconds HyDE 生成超时；0 表示复用 query_expand_timeout_seconds
+	HyDETimeoutSeconds int `yaml:"hyde_timeout_seconds"`
+
+	// MMREnabled 对融合候选做 Maximal Marginal Relevance 多样性选择
+	MMREnabled bool `yaml:"mmr_enabled"`
+	// MMRLambda 相关性权重 ∈[0,1]；越大越偏原排序/相关，越小越偏多样。0 表示默认 0.5
+	MMRLambda float64 `yaml:"mmr_lambda"`
+
+	// NeighborExpandEnabled 命中 chunk 后按同文档 chunk_index 邻域拼上下文（小块检索大上下文）
+	NeighborExpandEnabled bool `yaml:"neighbor_expand_enabled"`
+	// NeighborWindow 左右各扩展的 chunk 数；0 表示默认 1
+	NeighborWindow int `yaml:"neighbor_window"`
+
 	// StructureSplitEnabled 按页/工作表/标题做结构切分，超长段再 Recursive
 	StructureSplitEnabled bool `yaml:"structure_split_enabled"`
 	// CitationValidateEnabled 生成后校验 [n] 是否落在 sources 范围内，清洗幻觉引用
@@ -691,6 +706,15 @@ func (c *Config) setDefaults() {
 	}
 	if c.RAG.QueryExpandTimeoutSeconds <= 0 {
 		c.RAG.QueryExpandTimeoutSeconds = 20
+	}
+	if c.RAG.HyDETimeoutSeconds <= 0 {
+		c.RAG.HyDETimeoutSeconds = c.RAG.QueryExpandTimeoutSeconds
+	}
+	if c.RAG.MMRLambda <= 0 || c.RAG.MMRLambda > 1 {
+		c.RAG.MMRLambda = 0.5
+	}
+	if c.RAG.NeighborWindow <= 0 {
+		c.RAG.NeighborWindow = 1
 	}
 	if c.RAG.OCR.APIKey == "" {
 		c.RAG.OCR.APIKey = c.Embedding.APIKey

@@ -21,6 +21,8 @@ type RetrieveFilter struct {
 	UserID          string
 	KnowledgeBaseID string
 	DirectoryIDs    []string // 为空表示不按目录过滤；多个 ID 为 OR
+	// Formats 文档格式 facet（pdf/docx/md/…）；空表示不过滤；多个为 OR
+	Formats []string
 }
 
 // VectorStore 向量索引抽象：支持 Redis / Milvus Lite 等后端切换
