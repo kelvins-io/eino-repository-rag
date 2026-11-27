@@ -172,6 +172,7 @@ func (s *KnowledgeService) ImportDocumentLinks(_ context.Context, opts ImportLin
 			FileName:        item.FileName,
 			FilePath:        "",
 			Source:          item.URL,
+			SyncEnabled:     true,
 			ContentType:     guessContentType(item.FileName),
 			Status:          model.DocumentStatusPending,
 		}
@@ -193,65 +194,138 @@ func (s *KnowledgeService) ImportDocumentLinks(_ context.Context, opts ImportLin
 }
 
 // MaterializeRemoteDocument 把已登记的在线文档下载到本地，供索引队列解析。
+// 强制全量拉取（不带条件头），保证手动 reindex 能拿到最新正文。
 // 本地文件仍在，或来源不是受支持的文档链接时直接返回。
 func (s *KnowledgeService) MaterializeRemoteDocument(ctx context.Context, doc *model.Document) error {
+	_, err := s.fetchAndStoreRemote(ctx, doc, false)
+	return err
+}
+
+// SyncRemoteDocument 增量同步探测：条件 GET + MD5 对比。
+// changed=true 表示内容已更新并落盘，调用方应入索引队列；未变则只刷新检查时间。
+func (s *KnowledgeService) SyncRemoteDocument(ctx context.Context, doc *model.Document) (changed bool, err error) {
+	return s.fetchAndStoreRemote(ctx, doc, true)
+}
+
+// fetchAndStoreRemote 下载在线文档并写回本地。
+// conditional=true 时发送 If-None-Match / If-Modified-Since，并在 MD5 未变时短路。
+func (s *KnowledgeService) fetchAndStoreRemote(ctx context.Context, doc *model.Document, conditional bool) (changed bool, err error) {
 	if s == nil || doc == nil || doc.ID == 0 {
-		return fmt.Errorf("document is required")
+		return false, fmt.Errorf("document is required")
 	}
-	if sourceUploadExists(doc.FilePath) {
-		return nil
+	if !conditional && sourceUploadExists(doc.FilePath) {
+		return false, nil
 	}
 	maxBytes, err := s.remoteFetchLimit(doc.TenantID)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	var (
 		fileName string
 		data     []byte
+		etag     string
+		lastMod  string
 	)
 	source := strings.TrimSpace(doc.Source)
 	if _, isYoudao, _ := parseYoudaoNoteLink(source); isYoudao {
+		// 有道无稳定条件头，总是全量拉取再比 MD5
 		fileName, data, err = fetchYoudaoNoteDocument(ctx, source, doc.Title, maxBytes)
 		if err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		fileName, err = parseDocumentLink(source)
 		if err != nil {
-			return nil
+			if conditional {
+				return false, err
+			}
+			return false, nil
 		}
 		fileName = fitFileName(fileName)
-		data, err = downloadRemoteDocument(ctx, source, maxBytes)
-		if err != nil {
-			return err
+		var opts *remoteFetchOpts
+		if conditional {
+			opts = &remoteFetchOpts{
+				IfNoneMatch:     strings.TrimSpace(doc.ETag),
+				IfModifiedSince: strings.TrimSpace(doc.LastModified),
+			}
 		}
+		fetched, ferr := downloadRemoteDocument(ctx, source, maxBytes, opts)
+		if ferr != nil {
+			return false, ferr
+		}
+		etag = fetched.ETag
+		lastMod = fetched.LastModified
+		if fetched.NotModified {
+			if err := s.docRepo.UpdateSyncCheck(doc.ID, etagOr(etag, doc.ETag), lastModOr(lastMod, doc.LastModified)); err != nil {
+				return false, err
+			}
+			logger.S().Infof("[kb] remote document unchanged (304) id=%d", doc.ID)
+			return false, nil
+		}
+		data = fetched.Data
 	}
 
 	sum := md5.Sum(data)
 	contentMD5 := hex.EncodeToString(sum[:])
+	if conditional && contentMD5 != "" && contentMD5 == strings.TrimSpace(doc.ContentMD5) {
+		if err := s.docRepo.UpdateSyncCheck(doc.ID, etag, lastMod); err != nil {
+			return false, err
+		}
+		logger.S().Infof("[kb] remote document unchanged (md5) id=%d", doc.ID)
+		return false, nil
+	}
 	if existing, err := s.docRepo.GetByKnowledgeBaseAndMD5(doc.KnowledgeBaseID, contentMD5); err == nil {
 		if existing.ID != doc.ID {
-			return permanentRemote("文件内容与已有文档重复，已跳过索引")
+			msg := "文件内容与已有文档重复，已跳过索引"
+			if conditional {
+				_ = s.docRepo.UpdateSyncError(doc.ID, msg, true)
+				return false, permanentRemote("%s", msg)
+			}
+			return false, permanentRemote("%s", msg)
 		}
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return fmt.Errorf("lookup by md5: %w", err)
+		return false, fmt.Errorf("lookup by md5: %w", err)
 	}
 
 	if s.rag == nil {
-		return fmt.Errorf("rag pipeline is required")
+		return false, fmt.Errorf("rag pipeline is required")
 	}
 	saved, err := s.rag.SaveUpload(doc.TenantID, doc.KnowledgeBaseID, fileName, data)
 	if err != nil {
-		return fmt.Errorf("save remote document: %w", err)
+		return false, fmt.Errorf("save remote document: %w", err)
 	}
 	contentType := guessContentType(fileName)
-	if err := s.docRepo.UpdateFetchedFile(doc.ID, fileName, saved, contentMD5, contentType, int64(len(data))); err != nil {
-		_ = removeLocalFile(saved)
-		return fmt.Errorf("update fetched document: %w", err)
+	if conditional {
+		if err := s.docRepo.UpdateFetchedFileWithSync(doc.ID, fileName, saved, contentMD5, contentType, int64(len(data)), etag, lastMod, true); err != nil {
+			_ = removeLocalFile(saved)
+			return false, fmt.Errorf("update fetched document: %w", err)
+		}
+	} else {
+		if err := s.docRepo.UpdateFetchedFile(doc.ID, fileName, saved, contentMD5, contentType, int64(len(data))); err != nil {
+			_ = removeLocalFile(saved)
+			return false, fmt.Errorf("update fetched document: %w", err)
+		}
+		if etag != "" || lastMod != "" {
+			_ = s.docRepo.UpdateSyncCheck(doc.ID, etag, lastMod)
+		}
 	}
-	logger.S().Infof("[kb] fetched remote document id=%d file=%s bytes=%d", doc.ID, fileName, len(data))
-	return nil
+	logger.S().Infof("[kb] fetched remote document id=%d file=%s bytes=%d conditional=%v", doc.ID, fileName, len(data), conditional)
+	return true, nil
+}
+
+func etagOr(v, fallback string) string {
+	if strings.TrimSpace(v) != "" {
+		return v
+	}
+	return fallback
+}
+
+func lastModOr(v, fallback string) string {
+	if strings.TrimSpace(v) != "" {
+		return v
+	}
+	return fallback
 }
 
 func (s *KnowledgeService) remoteFetchLimit(tenantID uint) (int64, error) {
@@ -385,7 +459,21 @@ func fitFileName(name string) string {
 	return stem + ext
 }
 
-func downloadRemoteDocument(ctx context.Context, rawURL string, maxBytes int64) ([]byte, error) {
+// remoteFetchOpts 条件 GET 头；字段为空则不发送。
+type remoteFetchOpts struct {
+	IfNoneMatch     string
+	IfModifiedSince string
+}
+
+// remoteFetchResult 直链下载结果。
+type remoteFetchResult struct {
+	Data         []byte
+	ETag         string
+	LastModified string
+	NotModified  bool
+}
+
+func downloadRemoteDocument(ctx context.Context, rawURL string, maxBytes int64, opts *remoteFetchOpts) (*remoteFetchResult, error) {
 	if maxBytes <= 0 {
 		return nil, permanentRemote("文件大小超过限制")
 	}
@@ -404,6 +492,14 @@ func downloadRemoteDocument(ctx context.Context, rawURL string, maxBytes int64) 
 	}
 	req.Header.Set("User-Agent", "eino-repository-rag")
 	req.Header.Set("Accept", "*/*")
+	if opts != nil {
+		if v := strings.TrimSpace(opts.IfNoneMatch); v != "" {
+			req.Header.Set("If-None-Match", v)
+		}
+		if v := strings.TrimSpace(opts.IfModifiedSince); v != "" {
+			req.Header.Set("If-Modified-Since", v)
+		}
+	}
 
 	resp, err := remoteHTTPClient.Do(req)
 	if err != nil {
@@ -417,6 +513,14 @@ func downloadRemoteDocument(ctx context.Context, rawURL string, maxBytes int64) 
 		return nil, fmt.Errorf("读取在线文档失败: %w", err)
 	}
 	defer resp.Body.Close()
+
+	etag := strings.TrimSpace(resp.Header.Get("ETag"))
+	lastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+
+	if resp.StatusCode == http.StatusNotModified {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 32<<10))
+		return &remoteFetchResult{ETag: etag, LastModified: lastMod, NotModified: true}, nil
+	}
 
 	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 32<<10))
@@ -440,7 +544,7 @@ func downloadRemoteDocument(ctx context.Context, rawURL string, maxBytes int64) 
 	if int64(len(data)) > maxBytes {
 		return nil, permanentRemote("文件大小超过限制 %dMB", maxBytes/1024/1024)
 	}
-	return data, nil
+	return &remoteFetchResult{Data: data, ETag: etag, LastModified: lastMod}, nil
 }
 
 func removeLocalFile(path string) error {

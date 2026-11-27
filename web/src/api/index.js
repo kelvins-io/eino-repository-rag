@@ -208,6 +208,9 @@ export const api = {
   deleteDocument: (id) => http.delete(`/api/v1/documents/${id}`),
   deleteDocuments: (ids) => http.post('/api/v1/documents/delete', { ids }),
   reindexDocuments: (ids) => http.post('/api/v1/documents/reindex', { ids }),
+  syncDocuments: (ids) => http.post('/api/v1/documents/sync', { ids }),
+  setDocumentSyncEnabled: (id, enabled) =>
+    http.put(`/api/v1/documents/${id}/sync-enabled`, { enabled }),
   importDocuments: (formData) =>
     http.post('/api/v1/documents/import', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },

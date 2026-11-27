@@ -98,6 +98,13 @@
               </el-button>
               <el-button
                 size="small"
+                :disabled="!selectedIds.length"
+                @click="onBatchSync"
+              >
+                {{ t('kbDetail.syncNow') }}
+              </el-button>
+              <el-button
+                size="small"
                 type="danger"
                 :disabled="!selectedIds.length"
                 @click="onBatchDelete"
@@ -160,7 +167,7 @@
             <el-table-column :label="t('common.createdAt')" width="170">
               <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
             </el-table-column>
-            <el-table-column :label="t('common.actions')" width="340" fixed="right">
+            <el-table-column :label="t('common.actions')" width="420" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="showDoc(row)">{{ t('kbDetail.detail') }}</el-button>
                 <el-tooltip
@@ -176,6 +183,22 @@
                       @click="onReindexOne(row)"
                     >
                       {{ t('kbDetail.reindex') }}
+                    </el-button>
+                  </span>
+                </el-tooltip>
+                <el-tooltip
+                  :disabled="canSync(row)"
+                  :content="syncDisabledReason(row)"
+                  placement="top"
+                >
+                  <span class="inline-action">
+                    <el-button
+                      link
+                      type="primary"
+                      :disabled="!canSync(row)"
+                      @click="onSyncOne(row)"
+                    >
+                      {{ t('kbDetail.syncNow') }}
                     </el-button>
                   </span>
                 </el-tooltip>
@@ -360,6 +383,21 @@
             </el-table>
           </el-descriptions-item>
           <el-descriptions-item :label="t('kbDetail.lastIndexed')">{{ formatTime(docDetail.last_indexed_at) }}</el-descriptions-item>
+          <el-descriptions-item v-if="canSync(docDetail)" :label="t('kbDetail.autoSync')">
+            <el-switch
+              :model-value="!!docDetail.sync_enabled"
+              @change="onToggleSyncEnabled"
+            />
+          </el-descriptions-item>
+          <el-descriptions-item v-if="canSync(docDetail)" :label="t('kbDetail.lastChecked')">
+            {{ formatTime(docDetail.last_checked_at) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="canSync(docDetail)" :label="t('kbDetail.lastSynced')">
+            {{ formatTime(docDetail.last_synced_at) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="docDetail.sync_error" :label="t('kbDetail.syncError')">
+            <span class="error-msg">{{ docDetail.sync_error }}</span>
+          </el-descriptions-item>
           <el-descriptions-item label="MD5">{{ docDetail.content_md5 }}</el-descriptions-item>
           <el-descriptions-item :label="t('kbDetail.size')">{{ formatSize(docDetail.file_size) }}</el-descriptions-item>
           <el-descriptions-item v-if="docDetail.status === 'failed' && docDetail.error_msg" :label="t('kbDetail.errorReason')">
@@ -874,6 +912,22 @@ function reindexDisabledReason(row) {
   return ''
 }
 
+function canSync(row) {
+  if (!row) return false
+  if (row.status === 'indexing') return false
+  return !parseDocumentLink(row.source, allowedExtensions.value).error
+}
+
+function syncDisabledReason(row) {
+  if (row?.status === 'indexing') {
+    return t('kbDetail.reindexIndexing')
+  }
+  if (parseDocumentLink(row?.source, allowedExtensions.value).error) {
+    return t('kbDetail.syncNoLink')
+  }
+  return ''
+}
+
 async function openIndexHistory(row) {
   indexHistoryDoc.value = row
   indexHistoryVisible.value = true
@@ -898,6 +952,35 @@ async function onReindexOne(row) {
   await loadDocs()
   if (indexHistoryVisible.value && indexHistoryDoc.value?.id === row.id) {
     await openIndexHistory(indexHistoryDoc.value)
+  }
+}
+
+async function onSyncOne(row) {
+  const result = await api.syncDocuments([row.id])
+  const item = result?.items?.[0]
+  if (item?.skipped) {
+    ElMessage.warning(item.message || t('kbDetail.syncSkipped'))
+  } else if (item?.changed) {
+    ElMessage.success(item.message || t('kbDetail.syncChanged'))
+  } else {
+    ElMessage.success(item?.message || t('kbDetail.syncUnchanged'))
+  }
+  await loadDocs()
+  if (docDetailVisible.value && docDetail.value?.id === row.id) {
+    docDetail.value = await api.getDocument(row.id)
+  }
+}
+
+async function onToggleSyncEnabled(enabled) {
+  if (!docDetail.value?.id) return
+  try {
+    docDetail.value = await api.setDocumentSyncEnabled(docDetail.value.id, !!enabled)
+    ElMessage.success(
+      enabled ? t('kbDetail.syncEnabledOn') : t('kbDetail.syncEnabledOff'),
+    )
+    await loadDocs()
+  } catch {
+    // http 拦截器已提示
   }
 }
 
@@ -954,6 +1037,18 @@ async function onBatchDelete() {
 async function onBatchReindex() {
   const result = await api.reindexDocuments(selectedIds.value)
   ElMessage.success(result?.message || t('kbDetail.batchReindexDone', { count: result?.triggered || 0 }))
+  await loadDocs()
+}
+
+async function onBatchSync() {
+  const result = await api.syncDocuments(selectedIds.value)
+  ElMessage.success(
+    result?.message ||
+      t('kbDetail.batchSyncDone', {
+        changed: result?.changed || 0,
+        unchanged: result?.unchanged || 0,
+      }),
+  )
   await loadDocs()
 }
 

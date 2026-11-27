@@ -18,7 +18,7 @@ func NewRouter(mode string, kh *handler.KnowledgeHandler, ah *handler.AuthHandle
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     []string{"*"},
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Sync-Signature"},
 		ExposeHeaders:    []string{"Content-Length"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
@@ -33,6 +33,9 @@ func NewRouter(mode string, kh *handler.KnowledgeHandler, ah *handler.AuthHandle
 			authGroup.POST("/register", ah.Register)
 			authGroup.POST("/login", ah.Login)
 		}
+
+		// 链接增量同步 Webhook（HMAC，不走 JWT）
+		api.POST("/webhooks/link-sync", kh.LinkSyncWebhook)
 
 		protected := api.Group("")
 		protected.Use(auth.Middleware(tm), ah.RequireLoginEnabled())
@@ -67,12 +70,14 @@ func NewRouter(mode string, kh *handler.KnowledgeHandler, ah *handler.AuthHandle
 				docs.POST("/import", kh.ImportDocument)
 				docs.POST("/import-links", kh.ImportDocumentLinks)
 				docs.POST("/reindex", kh.ReindexDocuments)
+				docs.POST("/sync", kh.SyncDocuments)
 				docs.POST("/delete", kh.DeleteDocuments)
 				docs.GET("", kh.ListDocuments)
 				docs.GET("/:id", kh.GetDocument)
 				docs.GET("/:id/chunks", kh.ListDocumentChunks)
 				docs.GET("/:id/index-builds", kh.ListIndexBuilds)
 				docs.GET("/:id/recall", kh.DocumentRecall)
+				docs.PUT("/:id/sync-enabled", kh.SetDocumentSyncEnabled)
 				docs.DELETE("/:id", kh.DeleteDocument)
 			}
 

@@ -14,8 +14,10 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	"github.com/kelvins-io/eino-repository-rag/internal/config"
 	"github.com/kelvins-io/eino-repository-rag/internal/memory"
 	"github.com/kelvins-io/eino-repository-rag/internal/model"
 	"github.com/kelvins-io/eino-repository-rag/internal/rag"
@@ -47,6 +49,8 @@ type KnowledgeService struct {
 	recallK     int
 	mem         *memory.Manager
 	rag         *rag.Pipeline
+	rdb         *redis.Client
+	syncCfg     config.SyncConfig
 }
 
 func NewKnowledgeService(

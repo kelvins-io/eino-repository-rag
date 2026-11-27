@@ -5,7 +5,7 @@ info:
   description: |
     `cmd/server` 暴露的 HTTP API，默认监听 `http://localhost:8090`（`configs/config.yaml` 的 `server.addr`）。
 
-    除 `GET /health`、`POST /api/v1/auth/register`、`POST /api/v1/auth/login` 外，请求都需要 `Authorization: Bearer <JWT>`。
+    除 `GET /health`、`POST /api/v1/auth/register`、`POST /api/v1/auth/login`、`POST /api/v1/webhooks/link-sync` 外，请求都需要 `Authorization: Bearer <JWT>`。
     用户与租户身份从 token 解析，请求体中的 `user_id` / `tenant_id` 会被忽略。
 
     成功响应 HTTP 200，JSON 为 `{ "code": 0, "message": "ok", "data": ... }`。
@@ -18,6 +18,7 @@ info:
 
     `POST /api/v1/chat/agent` 仅在配置 `agent.enabled: true` 时注册。
     语音识别与合成未配置时，对应接口返回 503。
+    链接增量同步 Webhook 需配置 `sync.webhook_secret`（或 `SYNC_WEBHOOK_SECRET`），请求头 `X-Sync-Signature: sha256=<HMAC-SHA256(body)>`；未配置密钥时返回 503。
 
     扫描件 / 图片 OCR 由主服务调用外部 Vision 模型（如 SiliconFlow `deepseek-ai/DeepSeek-OCR`），
     配置见 `rag.ocr`；不在本仓库暴露独立 OCR HTTP 接口。
@@ -663,6 +664,135 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/v1/documents/sync:
+    post:
+      tags: [Documents]
+      operationId: syncDocuments
+      summary: 链接文档增量同步
+      description: |
+        对有道公开分享或文档直链做变更检测（条件 GET / Content-MD5）。
+        仅内容变化时落盘并入索引队列。同租户可读即可。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IdsRequest"
+      responses:
+        "200":
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/SyncResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/v1/documents/{id}/sync-enabled:
+    put:
+      tags: [Documents]
+      operationId: setDocumentSyncEnabled
+      summary: 开关文档自动同步
+      description: 仅上传者可操作。开启时要求 `source` 为可同步的有道分享或文档直链。
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/v1/webhooks/link-sync:
+    post:
+      tags: [Documents]
+      operationId: linkSyncWebhook
+      summary: Webhook 触发链接增量同步
+      security: []
+      description: |
+        不走 JWT。请求头 `X-Sync-Signature: sha256=<hex>`，对原始 body 做 HMAC-SHA256（密钥为 `sync.webhook_secret`）。
+        按 `urls`（精确匹配 `source`）或 `document_ids` 触发；仅 `sync_enabled=true` 的文档。
+      parameters:
+        - name: X-Sync-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+            example: sha256=abcdef
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                urls:
+                  type: array
+                  items:
+                    type: string
+                document_ids:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+      responses:
+        "200":
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/SyncResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServerError"
         "500":
           $ref: "#/components/responses/ServerError"
 
@@ -1945,6 +2075,23 @@ components:
         source_available:
           type: boolean
           description: 本地上传文件是否仍在。索引成功后为 false
+        sync_enabled:
+          type: boolean
+          description: 是否参与 Cron/Webhook 自动增量同步；链接导入默认 true
+        etag:
+          type: string
+        last_modified:
+          type: string
+        last_checked_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_synced_at:
+          type: string
+          format: date-time
+          nullable: true
+        sync_error:
+          type: string
         content_md5:
           type: string
         content_type:
@@ -2156,6 +2303,39 @@ components:
         total:
           type: integer
         triggered:
+          type: integer
+        skipped:
+          type: integer
+        message:
+          type: string
+    SyncItemResult:
+      type: object
+      required: [id, changed, skipped, message]
+      properties:
+        id:
+          type: integer
+          format: int64
+        document:
+          $ref: "#/components/schemas/Document"
+        changed:
+          type: boolean
+        skipped:
+          type: boolean
+        message:
+          type: string
+    SyncResult:
+      type: object
+      required: [items, total, changed, unchanged, skipped, message]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncItemResult"
+        total:
+          type: integer
+        changed:
+          type: integer
+        unchanged:
           type: integer
         skipped:
           type: integer

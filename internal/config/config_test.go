@@ -85,6 +85,10 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 	if c.Log.MaxAgeDays != 30 {
 		t.Fatalf("max_age_days=%d", c.Log.MaxAgeDays)
 	}
+	if c.Sync.IntervalMinutes != 30 || c.Sync.BatchSize != 20 || c.Sync.InflightTTLSeconds != 60 {
+		t.Fatalf("sync defaults interval=%d batch=%d ttl=%d",
+			c.Sync.IntervalMinutes, c.Sync.BatchSize, c.Sync.InflightTTLSeconds)
+	}
 }
 
 func TestApplyEnvOverridesTimeouts(t *testing.T) {

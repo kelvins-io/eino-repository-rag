@@ -26,6 +26,21 @@ type Config struct {
 	TTS         TTSConfig         `yaml:"tts"`
 	Memory      MemoryConfig      `yaml:"memory"`
 	Agent       AgentConfig       `yaml:"agent"`
+	Sync        SyncConfig        `yaml:"sync"`
+}
+
+// SyncConfig 链接文档增量同步（Cron + Webhook）
+type SyncConfig struct {
+	// Enabled 为 false 时不启动 Cron；手动 sync / Webhook 仍可用（Webhook 需配置 secret）
+	Enabled bool `yaml:"enabled"`
+	// IntervalMinutes Cron 轮询间隔；0 表示默认 30
+	IntervalMinutes int `yaml:"interval_minutes"`
+	// BatchSize 每轮最多探测文档数；0 表示默认 20
+	BatchSize int `yaml:"batch_size"`
+	// WebhookSecret HMAC-SHA256 密钥；空则 Webhook 路由返回 503。可用 SYNC_WEBHOOK_SECRET 覆盖
+	WebhookSecret string `yaml:"webhook_secret"`
+	// InflightTTLSeconds 同一文档同步去重 TTL；0 表示默认 60
+	InflightTTLSeconds int `yaml:"inflight_ttl_seconds"`
 }
 
 // AgentConfig ReAct Agent 问答（多步检索）
@@ -446,6 +461,20 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("JWT_SECRET"); v != "" {
 		c.JWT.Secret = v
 	}
+	if v := os.Getenv("SYNC_WEBHOOK_SECRET"); v != "" {
+		c.Sync.WebhookSecret = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SYNC_ENABLED")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			c.Sync.Enabled = true
+		case "0", "false", "no", "off":
+			c.Sync.Enabled = false
+		}
+	}
+	applyPositiveIntEnv(&c.Sync.IntervalMinutes, "SYNC_INTERVAL_MINUTES")
+	applyPositiveIntEnv(&c.Sync.BatchSize, "SYNC_BATCH_SIZE")
+	applyPositiveIntEnv(&c.Sync.InflightTTLSeconds, "SYNC_INFLIGHT_TTL_SECONDS")
 	if v := os.Getenv("OCR_API_KEY"); v != "" {
 		c.RAG.OCR.APIKey = v
 	}
@@ -758,5 +787,14 @@ func (c *Config) setDefaults() {
 		if c.Agent.ToolTopK <= 0 {
 			c.Agent.ToolTopK = 5
 		}
+	}
+	if c.Sync.IntervalMinutes <= 0 {
+		c.Sync.IntervalMinutes = 30
+	}
+	if c.Sync.BatchSize <= 0 {
+		c.Sync.BatchSize = 20
+	}
+	if c.Sync.InflightTTLSeconds <= 0 {
+		c.Sync.InflightTTLSeconds = 60
 	}
 }

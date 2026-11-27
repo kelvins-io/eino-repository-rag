@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -130,37 +133,90 @@ func TestDownloadRemoteDocument(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	data, err := downloadRemoteDocument(context.Background(), srv.URL+"/a.pdf?token=abc&x=1", 1024)
+	got, err := downloadRemoteDocument(context.Background(), srv.URL+"/a.pdf?token=abc&x=1", 1024, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "%PDF-1.4" {
-		t.Fatalf("body=%q", data)
+	if string(got.Data) != "%PDF-1.4" {
+		t.Fatalf("body=%q", got.Data)
 	}
 
-	redirected, err := downloadRemoteDocument(context.Background(), srv.URL+"/go", 1024)
+	redirected, err := downloadRemoteDocument(context.Background(), srv.URL+"/go", 1024, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(redirected) != "%PDF-1.4" {
-		t.Fatalf("redirect body=%q", redirected)
+	if string(redirected.Data) != "%PDF-1.4" {
+		t.Fatalf("redirect body=%q", redirected.Data)
 	}
 
-	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/big", 4)
+	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/big", 4, nil)
 	if !isPermanentTestErr(err) || !strings.Contains(err.Error(), "超过限制") {
 		t.Fatalf("size err=%v", err)
 	}
-	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/missing", 1024)
+	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/missing", 1024, nil)
 	if !isPermanentTestErr(err) || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("404 err=%v", err)
 	}
-	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/busy", 1024)
+	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/busy", 1024, nil)
 	if err == nil || isPermanentTestErr(err) || !strings.Contains(err.Error(), "HTTP 502") {
 		t.Fatalf("502 err=%v", err)
 	}
-	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/file", 1024)
+	_, err = downloadRemoteDocument(context.Background(), srv.URL+"/file", 1024, nil)
 	if !isPermanentTestErr(err) {
 		t.Fatalf("file redirect err=%v", err)
+	}
+}
+
+func TestDownloadRemoteDocumentNotModified(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"abc"` {
+			w.Header().Set("ETag", `"abc"`)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"abc"`)
+		w.Header().Set("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+		_, _ = w.Write([]byte("%PDF-1.4"))
+	}))
+	defer srv.Close()
+
+	first, err := downloadRemoteDocument(context.Background(), srv.URL+"/a.pdf", 1024, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.NotModified || first.ETag != `"abc"` {
+		t.Fatalf("first=%+v", first)
+	}
+
+	second, err := downloadRemoteDocument(context.Background(), srv.URL+"/a.pdf", 1024, &remoteFetchOpts{
+		IfNoneMatch: `"abc"`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.NotModified || second.ETag != `"abc"` {
+		t.Fatalf("second=%+v", second)
+	}
+}
+
+func TestVerifySyncWebhookSignature(t *testing.T) {
+	secret := "test-secret"
+	body := []byte(`{"urls":["https://example.com/a.pdf"]}`)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(body)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+
+	if !VerifySyncWebhookSignature(secret, body, sig) {
+		t.Fatal("expected valid signature")
+	}
+	if VerifySyncWebhookSignature("", body, sig) {
+		t.Fatal("empty secret must fail")
+	}
+	if VerifySyncWebhookSignature(secret, body, "sha256=deadbeef") {
+		t.Fatal("bad signature must fail")
+	}
+	if VerifySyncWebhookSignature(secret, body, "md5=abc") {
+		t.Fatal("wrong prefix must fail")
 	}
 }
 

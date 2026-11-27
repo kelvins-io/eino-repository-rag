@@ -36,6 +36,7 @@ type KnowledgeHandler struct {
 	maxAudioBytes       int64
 	speaker             tts.Speaker
 	defaultRecallK      int
+	syncWebhookSecret   string
 }
 
 func NewKnowledgeHandler(svc *service.KnowledgeService, uploadCfg config.RAGConfig) *KnowledgeHandler {
@@ -66,6 +67,15 @@ func (h *KnowledgeHandler) WithTTS(s tts.Speaker) *KnowledgeHandler {
 		return h
 	}
 	h.speaker = s
+	return h
+}
+
+// WithSyncWebhookSecret 注入链接同步 Webhook HMAC 密钥；空则 Webhook 返回 503。
+func (h *KnowledgeHandler) WithSyncWebhookSecret(secret string) *KnowledgeHandler {
+	if h == nil {
+		return h
+	}
+	h.syncWebhookSecret = strings.TrimSpace(secret)
 	return h
 }
 
@@ -634,6 +644,87 @@ func (h *KnowledgeHandler) ReindexDocuments(c *gin.Context) {
 		return
 	}
 	result, err := h.svc.ReindexDocuments(req.IDs, currentUserID(c), currentTenantID(c))
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	ok(c, result)
+}
+
+type syncDocumentsReq struct {
+	IDs []uint `json:"ids"`
+}
+
+// SyncDocuments POST /api/v1/documents/sync — 变更检测同步，仅内容变化时入队
+func (h *KnowledgeHandler) SyncDocuments(c *gin.Context) {
+	var req syncDocumentsReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "请求参数错误: "+err.Error())
+		return
+	}
+	result, err := h.svc.SyncDocuments(c.Request.Context(), req.IDs, currentUserID(c), currentTenantID(c))
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	ok(c, result)
+}
+
+type setSyncEnabledReq struct {
+	Enabled bool `json:"enabled"`
+}
+
+// SetDocumentSyncEnabled PUT /api/v1/documents/:id/sync-enabled
+func (h *KnowledgeHandler) SetDocumentSyncEnabled(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusBadRequest, "无效的文档 ID")
+		return
+	}
+	var req setSyncEnabledReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "请求参数错误: "+err.Error())
+		return
+	}
+	doc, err := h.svc.SetDocumentSyncEnabled(uint(id), req.Enabled, currentUserID(c), currentTenantID(c))
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	ok(c, doc)
+}
+
+type linkSyncWebhookReq struct {
+	URLs        []string `json:"urls"`
+	DocumentIDs []uint   `json:"document_ids"`
+}
+
+// LinkSyncWebhook POST /api/v1/webhooks/link-sync — HMAC 签名触发增量同步
+func (h *KnowledgeHandler) LinkSyncWebhook(c *gin.Context) {
+	if h.syncWebhookSecret == "" {
+		fail(c, http.StatusServiceUnavailable, "链接同步 Webhook 未配置密钥")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "读取请求体失败")
+		return
+	}
+	sig := c.GetHeader("X-Sync-Signature")
+	if !service.VerifySyncWebhookSignature(h.syncWebhookSecret, body, sig) {
+		fail(c, http.StatusUnauthorized, "签名无效")
+		return
+	}
+	var req linkSyncWebhookReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		fail(c, http.StatusBadRequest, "请求参数错误: "+err.Error())
+		return
+	}
+	if len(req.URLs) == 0 && len(req.DocumentIDs) == 0 {
+		fail(c, http.StatusBadRequest, "urls 与 document_ids 不能同时为空")
+		return
+	}
+	result, err := h.svc.SyncByWebhook(c.Request.Context(), req.URLs, req.DocumentIDs)
 	if err != nil {
 		failErr(c, err)
 		return

@@ -64,14 +64,25 @@ type Document struct {
 	// Source 可选的文档来源（通常为原文 URL），导入时填写；对话引用中可点击跳转查看源文件。
 	Source string `gorm:"size:1024;not null;default:''" json:"source,omitempty"`
 	// SourceAvailable 本地上传文件是否仍在；索引成功后会删除源文件。不入库。
-	SourceAvailable bool           `gorm:"-" json:"source_available"`
-	ContentMD5      string         `gorm:"size:32;index:idx_kb_content_md5,priority:2;not null;default:''" json:"content_md5"`
-	ContentType     string         `gorm:"size:128" json:"content_type"`
-	FileSize        int64          `json:"file_size"`
-	Status          DocumentStatus `gorm:"size:32;index;not null;default:pending" json:"status"`
-	ChunkCount      int            `json:"chunk_count"`
-	ErrorMsg        string         `gorm:"type:text" json:"error_msg,omitempty"`
-	LastIndexedAt   *time.Time     `json:"last_indexed_at,omitempty"` // 上次索引构建完成时间（成功或失败）
+	SourceAvailable bool `gorm:"-" json:"source_available"`
+	// SyncEnabled 是否参与链接增量同步（Cron/Webhook/手动 sync）。链接导入默认 true；纯上传为 false。
+	SyncEnabled bool `gorm:"not null;default:false;index" json:"sync_enabled"`
+	// ETag / LastModified 条件 GET 缓存（直链）；有道等无稳定头时可为空。
+	ETag         string `gorm:"size:512;not null;default:''" json:"etag,omitempty"`
+	LastModified string `gorm:"size:128;not null;default:''" json:"last_modified,omitempty"`
+	// LastCheckedAt 上次同步探测时间（含 304 / 内容未变）。
+	LastCheckedAt *time.Time `json:"last_checked_at,omitempty"`
+	// LastSyncedAt 上次因内容变化写入本地并触发索引的时间。
+	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+	// SyncError 最近一次同步失败信息（与索引 error_msg 分离）。
+	SyncError   string         `gorm:"type:text" json:"sync_error,omitempty"`
+	ContentMD5  string         `gorm:"size:32;index:idx_kb_content_md5,priority:2;not null;default:''" json:"content_md5"`
+	ContentType string         `gorm:"size:128" json:"content_type"`
+	FileSize    int64          `json:"file_size"`
+	Status      DocumentStatus `gorm:"size:32;index;not null;default:pending" json:"status"`
+	ChunkCount  int            `json:"chunk_count"`
+	ErrorMsg    string         `gorm:"type:text" json:"error_msg,omitempty"`
+	LastIndexedAt *time.Time   `json:"last_indexed_at,omitempty"` // 上次索引构建完成时间（成功或失败）
 	// Recall 是按配置的 TopK 落库的文档召回率：rank≤K 命中的已标注问题数 / 把本文档标为相关的问题数。
 	// 没有相关标注时为 null，不是 0。不进入检索分数。
 	Recall         *float64 `json:"recall"`

@@ -182,6 +182,101 @@ func (r *DocumentRepo) UpdateFetchedFile(id uint, fileName, filePath, contentMD5
 	}).Error
 }
 
+// UpdateFetchedFileWithSync 下载后写回文件字段，并更新条件 GET 缓存与同步时间戳。
+func (r *DocumentRepo) UpdateFetchedFileWithSync(id uint, fileName, filePath, contentMD5, contentType string, fileSize int64, etag, lastModified string, contentChanged bool) error {
+	if r == nil || id == 0 {
+		return fmt.Errorf("invalid document")
+	}
+	now := time.Now()
+	updates := map[string]any{
+		"file_name":       fileName,
+		"file_path":       filePath,
+		"content_md5":     contentMD5,
+		"content_type":    contentType,
+		"file_size":       fileSize,
+		"etag":            etag,
+		"last_modified":   lastModified,
+		"last_checked_at": now,
+		"sync_error":      "",
+	}
+	if contentChanged {
+		updates["last_synced_at"] = now
+	}
+	return r.db.Model(&model.Document{}).Where("id = ?", id).UpdateColumns(updates).Error
+}
+
+// UpdateSyncCheck 探测完成但内容未变（含 HTTP 304）时更新检查时间与条件头。
+func (r *DocumentRepo) UpdateSyncCheck(id uint, etag, lastModified string) error {
+	if r == nil || id == 0 {
+		return fmt.Errorf("invalid document")
+	}
+	now := time.Now()
+	updates := map[string]any{
+		"last_checked_at": now,
+		"sync_error":      "",
+	}
+	if etag != "" {
+		updates["etag"] = etag
+	}
+	if lastModified != "" {
+		updates["last_modified"] = lastModified
+	}
+	return r.db.Model(&model.Document{}).Where("id = ?", id).UpdateColumns(updates).Error
+}
+
+// UpdateSyncError 记录同步失败；checked=true 时同时刷新 last_checked_at。
+func (r *DocumentRepo) UpdateSyncError(id uint, errMsg string, checked bool) error {
+	if r == nil || id == 0 {
+		return fmt.Errorf("invalid document")
+	}
+	updates := map[string]any{
+		"sync_error": errMsg,
+	}
+	if checked {
+		updates["last_checked_at"] = time.Now()
+	}
+	return r.db.Model(&model.Document{}).Where("id = ?", id).UpdateColumns(updates).Error
+}
+
+// SetSyncEnabled 开关文档增量同步。
+func (r *DocumentRepo) SetSyncEnabled(id uint, enabled bool) error {
+	if r == nil || id == 0 {
+		return fmt.Errorf("invalid document")
+	}
+	return r.db.Model(&model.Document{}).Where("id = ?", id).UpdateColumn("sync_enabled", enabled).Error
+}
+
+// ListSyncableDocuments 列出可增量同步的链接文档：sync_enabled、http(s) source、非 indexing。
+// olderThan 非 nil 时只返回 last_checked_at 为空或早于该时间的文档；按 last_checked_at ASC NULLS FIRST。
+func (r *DocumentRepo) ListSyncableDocuments(tenantID uint, olderThan *time.Time, limit int) ([]model.Document, error) {
+	if r == nil || limit <= 0 {
+		return nil, nil
+	}
+	q := r.db.Model(&model.Document{}).
+		Where("sync_enabled = ?", true).
+		Where("status <> ?", model.DocumentStatusIndexing).
+		Where("(source LIKE ? OR source LIKE ?)", "http://%", "https://%")
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	if olderThan != nil {
+		q = q.Where("last_checked_at IS NULL OR last_checked_at < ?", *olderThan)
+	}
+	var docs []model.Document
+	err := q.Order("last_checked_at ASC NULLS FIRST, id ASC").Limit(limit).Find(&docs).Error
+	return docs, err
+}
+
+// ListBySources 按精确 source URL 查找可同步文档（Webhook 用）。
+func (r *DocumentRepo) ListBySources(sources []string) ([]model.Document, error) {
+	if r == nil || len(sources) == 0 {
+		return nil, nil
+	}
+	var docs []model.Document
+	err := r.db.Where("source IN ? AND sync_enabled = ?", sources, true).Find(&docs).Error
+	return docs, err
+}
+
 // ClearFilePath 索引成功并删除本地上传文件后清空路径。
 func (r *DocumentRepo) ClearFilePath(id uint) error {
 	if r == nil || id == 0 {

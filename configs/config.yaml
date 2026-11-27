@@ -172,3 +172,12 @@ agent:
   enabled: true
   max_steps: 4
   tool_top_k: 5
+
+# 链接文档增量同步：有道公开分享 / 直链；Cron + Webhook + 手动 sync
+# webhook_secret 也可用环境变量 SYNC_WEBHOOK_SECRET；未配置时 Webhook 返回 503
+sync:
+  enabled: true
+  interval_minutes: 30
+  batch_size: 20
+  webhook_secret: ""
+  inflight_ttl_seconds: 60

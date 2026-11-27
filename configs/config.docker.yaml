@@ -146,3 +146,10 @@ agent:
   enabled: true
   max_steps: 4
   tool_top_k: 5
+
+sync:
+  enabled: true
+  interval_minutes: 30
+  batch_size: 20
+  webhook_secret: ""
+  inflight_ttl_seconds: 60

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
@@ -97,6 +98,8 @@ func main() {
 
 	svc := service.NewKnowledgeService(docRepo, kbRepo, dirRepo, msgRepo, userRepo, tenantRepo, memMgr, pipeline)
 	svc.SetSpeechUsage(repository.NewSpeechUsageRepo(db))
+	svc.SetRedis(rdb)
+	svc.SetSyncConfig(cfg.Sync)
 	retrievalRepo := repository.NewRetrievalRepo(db)
 	pipeline.SetRetrievalRepo(retrievalRepo)
 	svc.SetRetrievalRepo(retrievalRepo)
@@ -107,6 +110,7 @@ func main() {
 		logger.L().Fatal("start index queue failed", zap.Error(err))
 	}
 	kh := handler.NewKnowledgeHandler(svc, cfg.RAG)
+	kh.WithSyncWebhookSecret(cfg.Sync.WebhookSecret)
 	if cfg.ASR.Enabled {
 		kh.WithASR(asr.NewClient(cfg.ASR), cfg.ASR.MaxAudioBytes())
 	}
@@ -115,6 +119,10 @@ func main() {
 	}
 	router := server.NewRouter(cfg.Server.Mode, kh, authHandler, tokenMgr, cfg.Agent.Enabled)
 	router.MaxMultipartMemory = cfg.RAG.MaxUploadFileSizeBytes()
+
+	if cfg.Sync.Enabled {
+		go runLinkSyncCron(queueCtx, svc, cfg.Sync)
+	}
 
 	go func() {
 		logger.L().Info("eino knowledge base RAG listening", zap.String("addr", cfg.Server.Addr))
@@ -130,4 +138,37 @@ func main() {
 	queueCancel()
 	pipeline.StopIndexQueue()
 	_ = rdb.Close()
+}
+
+func runLinkSyncCron(ctx context.Context, svc *service.KnowledgeService, cfg config.SyncConfig) {
+	interval := time.Duration(cfg.IntervalMinutes) * time.Minute
+	if interval <= 0 {
+		interval = 30 * time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	logger.L().Info("link sync cron started",
+		zap.Duration("interval", interval),
+		zap.Int("batch_size", cfg.BatchSize),
+	)
+	for {
+		select {
+		case <-ctx.Done():
+			logger.L().Info("link sync cron stopped")
+			return
+		case <-ticker.C:
+			result, err := svc.SyncDue(ctx, cfg.BatchSize)
+			if err != nil {
+				logger.L().Warn("link sync cron failed", zap.Error(err))
+				continue
+			}
+			if result != nil && (result.Changed > 0 || result.Skipped > 0) {
+				logger.L().Info("link sync cron done",
+					zap.Int("changed", result.Changed),
+					zap.Int("unchanged", result.Unchanged),
+					zap.Int("skipped", result.Skipped),
+				)
+			}
+		}
+	}
 }
