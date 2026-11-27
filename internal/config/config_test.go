@@ -11,8 +11,8 @@ import (
 func TestSetDefaultsTimeouts(t *testing.T) {
 	var c Config
 	c.setDefaults()
-	if c.DeepSeek.TimeoutSeconds != 120 {
-		t.Fatalf("deepseek timeout=%d", c.DeepSeek.TimeoutSeconds)
+	if c.Chat.TimeoutSeconds != 120 {
+		t.Fatalf("chat timeout=%d", c.Chat.TimeoutSeconds)
 	}
 	if c.Embedding.TimeoutSeconds != 120 {
 		t.Fatalf("embedding timeout=%d", c.Embedding.TimeoutSeconds)
@@ -88,7 +88,7 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 }
 
 func TestApplyEnvOverridesTimeouts(t *testing.T) {
-	t.Setenv("DEEPSEEK_TIMEOUT_SECONDS", "180")
+	t.Setenv("CHAT_TIMEOUT_SECONDS", "180")
 	t.Setenv("EMBEDDING_TIMEOUT_SECONDS", "90")
 	t.Setenv("RERANK_TIMEOUT_SECONDS", "45")
 	t.Setenv("ASR_TIMEOUT_SECONDS", "70")
@@ -104,7 +104,7 @@ func TestApplyEnvOverridesTimeouts(t *testing.T) {
 	t.Setenv("MILVUS_INIT_TIMEOUT_SECONDS", "90")
 
 	c := Config{
-		DeepSeek:  DeepSeekConfig{TimeoutSeconds: 120},
+		Chat:      ChatConfig{TimeoutSeconds: 120},
 		Embedding: EmbeddingConfig{TimeoutSeconds: 120},
 		Rerank:    RerankConfig{TimeoutSeconds: 30},
 		ASR:       ASRConfig{TimeoutSeconds: 60, MaxAudioMB: 8},
@@ -119,7 +119,7 @@ func TestApplyEnvOverridesTimeouts(t *testing.T) {
 	c.Milvus.ConnectTimeoutSeconds = 10
 	c.Milvus.InitTimeoutSeconds = 60
 	c.applyEnv()
-	if c.DeepSeek.TimeoutSeconds != 180 || c.Embedding.TimeoutSeconds != 90 ||
+	if c.Chat.TimeoutSeconds != 180 || c.Embedding.TimeoutSeconds != 90 ||
 		c.Rerank.TimeoutSeconds != 45 || c.ASR.TimeoutSeconds != 70 || c.ASR.MaxAudioMB != 12 ||
 		c.RAG.OCR.TimeoutSeconds != 75 ||
 		c.RAG.QueryExpandTimeoutSeconds != 15 || c.Memory.SummaryTimeoutSeconds != 25 ||
@@ -134,6 +134,7 @@ func TestApplyEnvOverridesTimeouts(t *testing.T) {
 }
 
 func TestLoadYAMLTimeouts(t *testing.T) {
+	t.Setenv("CHAT_TIMEOUT_SECONDS", "")
 	t.Setenv("DEEPSEEK_TIMEOUT_SECONDS", "")
 	t.Setenv("EMBEDDING_TIMEOUT_SECONDS", "")
 	t.Setenv("RERANK_TIMEOUT_SECONDS", "")
@@ -160,7 +161,7 @@ redis:
 milvus:
   connect_timeout_seconds: 11
   init_timeout_seconds: 45
-deepseek:
+chat:
   timeout_seconds: 200
 embedding:
   timeout_seconds: 80
@@ -195,8 +196,8 @@ memory:
 	if cfg.Milvus.InitTimeoutSeconds != 45 {
 		t.Fatalf("milvus init=%d", cfg.Milvus.InitTimeoutSeconds)
 	}
-	if cfg.DeepSeek.TimeoutSeconds != 200 {
-		t.Fatalf("deepseek=%d", cfg.DeepSeek.TimeoutSeconds)
+	if cfg.Chat.TimeoutSeconds != 200 {
+		t.Fatalf("chat=%d", cfg.Chat.TimeoutSeconds)
 	}
 	if cfg.Embedding.TimeoutSeconds != 80 {
 		t.Fatalf("embedding=%d", cfg.Embedding.TimeoutSeconds)

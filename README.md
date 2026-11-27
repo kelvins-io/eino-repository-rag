@@ -29,7 +29,7 @@
 - **问答反馈**：对助手回答点赞/点踩/1–5 分；为用户问题标注相关文档，用于文档召回率
 - **检索可观测**：文档分块列表、索引构建历史、文档召回率（Hit@K）与引用次数
 - **Golden Eval**：JSONL 评测集 + Hit@K / Recall@K / MRR（`cmd/eval`）
-- **大模型回答**：DeepSeek（默认 `deepseek-v4-flash`，`eino-ext/components/model/deepseek`）
+- **大模型回答**：OpenAI 兼容 Chat（默认硅基流动 `deepseek-ai/DeepSeek-V4-Flash`，`eino-ext/components/model/openai`）
 - **记忆机制**
   - 短期记忆：Redis List（会话级，带 TTL）
   - 长期记忆：PostgreSQL `messages` / `conversations`
@@ -58,7 +58,7 @@ HTTP API (Gin) + JWT
                → 短期/长期记忆
                → Dense Retriever + BM25（可选 Hybrid/RRF）
                → 跨路 RRF → Rerank（可选）
-               → DeepSeek Generate → citation 校验 → 回写记忆
+               → Chat Generate → citation 校验 → 回写记忆
   └─ Agent 问答 → ReAct（knowledge_retrieve 多步）→ citation 校验 → 回写记忆
   └─ 语音 → ASR 转写提问 / TTS 朗读回答（计入租户日配额）
 ```
@@ -83,12 +83,12 @@ PostgreSQL 映射 `15433`，Redis 映射 `16379`。本地 `configs/config.yaml` 
 
 ```bash
 cp .env.example .env
-# 编辑 .env，填入 DEEPSEEK_API_KEY 与 EMBEDDING_API_KEY
+# 编辑 .env，填入 CHAT_API_KEY 与 EMBEDDING_API_KEY
 ```
 
 > 容器内还支持 `REDIS_PASSWORD`（可置空覆盖本地 yaml）、`JWT_SECRET`、`VECTOR_INDEX_PROVIDER`、`MILVUS_ADDRESS` 等。
 
-> DeepSeek 不提供 Embedding，需配置 OpenAI 兼容 Embedding（OpenAI / SiliconFlow / 通义等）。
+> 对话与 Embedding 均使用 OpenAI 兼容接口（OpenAI / DeepSeek / SiliconFlow / 通义等）。
 > 维度需与向量库一致：Redis 对齐 `redis.vector_dim`，Milvus 对齐 `milvus.dimension`（`BAAI/bge-m3` 为 1024）。对 bge-m3 不要传 `embedding.dimensions`（SiliconFlow 会报 20015）。
 
 ### 3. 选择向量索引后端
@@ -577,7 +577,7 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 | `redis` | 短期记忆、索引队列；`provider=redis` 时兼作向量索引 |
 | `vector_index` | 向量后端：`redis` / `milvus_lite` |
 | `milvus` | `provider=milvus_lite` 时的连接与集合配置（含 `connect_timeout_seconds` / `init_timeout_seconds`） |
-| `deepseek` | 对话大模型（默认 `deepseek-v4-flash`，`timeout_seconds`） |
+| `chat` | OpenAI 兼容对话大模型（默认硅基流动 `deepseek-ai/DeepSeek-V4-Flash`，`timeout_seconds`） |
 | `embedding` | OpenAI 兼容向量模型（超时、拆批、重试、并发） |
 | `rag` | 切分 / TopK / Hybrid / Query 改写 / 结构切分 / 引用校验 / 索引队列 / OCR / 上传上限 |
 | `rerank` | Cross-Encoder 重排 |
@@ -616,7 +616,7 @@ docker-compose.yml   # Postgres / Redis / Milvus / app / web
 ## 技术栈
 
 - Go + Gin（`gin-contrib/cors`）+ zap
-- CloudWeGo Eino / Eino-Ext（DeepSeek、OpenAI Embedding、Redis/Milvus Indexer/Retriever、Recursive Splitter）
+- CloudWeGo Eino / Eino-Ext（OpenAI Chat、OpenAI Embedding、Redis/Milvus Indexer/Retriever、Recursive Splitter）
 - PostgreSQL + GORM
 - Redis Stack（短期记忆、索引队列；可选向量检索 + BM25）
 - Milvus Standalone（可选，对应 `milvus_lite` 配置）

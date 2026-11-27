@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino-ext/components/document/transformer/splitter/recursive"
-	"github.com/cloudwego/eino-ext/components/embedding/openai"
-	"github.com/cloudwego/eino-ext/components/model/deepseek"
+	openaiemb "github.com/cloudwego/eino-ext/components/embedding/openai"
+	openaichat "github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino/components/document"
 	"github.com/cloudwego/eino/components/embedding"
 	einomodel "github.com/cloudwego/eino/components/model"
@@ -34,7 +34,7 @@ type Pipeline struct {
 	cfg        *config.Config
 	embedder   embedding.Embedder
 	chat       einomodel.BaseChatModel
-	toolChat   einomodel.ToolCallingChatModel // Agent 用；DeepSeek 实现此接口
+	toolChat   einomodel.ToolCallingChatModel // Agent 用；OpenAI 兼容 ChatModel 实现此接口
 	splitter   document.Transformer
 	store      VectorStore
 	bm25       *redisBM25
@@ -59,7 +59,7 @@ func NewPipeline(
 	if embTimeout <= 0 {
 		embTimeout = 120 * time.Second
 	}
-	embCfg := &openai.EmbeddingConfig{
+	embCfg := &openaiemb.EmbeddingConfig{
 		APIKey:  cfg.Embedding.APIKey,
 		Model:   cfg.Embedding.Model,
 		Timeout: embTimeout,
@@ -70,26 +70,28 @@ func NewPipeline(
 	if dim > 0 {
 		embCfg.Dimensions = &dim
 	}
-	rawEmb, err := openai.NewEmbedder(ctx, embCfg)
+	rawEmb, err := openaiemb.NewEmbedder(ctx, embCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create embedder: %w", err)
 	}
 	emb := newResilientEmbedder(rawEmb, cfg.Embedding)
 
-	chatTimeout := time.Duration(cfg.DeepSeek.TimeoutSeconds) * time.Second
+	chatTimeout := time.Duration(cfg.Chat.TimeoutSeconds) * time.Second
 	if chatTimeout <= 0 {
 		chatTimeout = 120 * time.Second
 	}
-	chat, err := deepseek.NewChatModel(ctx, &deepseek.ChatModelConfig{
-		APIKey:      cfg.DeepSeek.APIKey,
-		Model:       cfg.DeepSeek.Model,
-		BaseURL:     cfg.DeepSeek.BaseURL,
-		MaxTokens:   cfg.DeepSeek.MaxTokens,
-		Temperature: cfg.DeepSeek.Temperature,
+	maxTokens := cfg.Chat.MaxTokens
+	temperature := cfg.Chat.Temperature
+	chat, err := openaichat.NewChatModel(ctx, &openaichat.ChatModelConfig{
+		APIKey:      cfg.Chat.APIKey,
+		Model:       cfg.Chat.Model,
+		BaseURL:     cfg.Chat.BaseURL,
+		MaxTokens:   &maxTokens,
+		Temperature: &temperature,
 		Timeout:     chatTimeout,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("create deepseek chat model: %w", err)
+		return nil, fmt.Errorf("create openai chat model: %w", err)
 	}
 
 	splitter, err := recursive.NewSplitter(ctx, &recursive.Config{
@@ -144,7 +146,7 @@ func NewPipeline(
 		cfg:      cfg,
 		embedder: emb,
 		chat:     chat,
-		toolChat: chat, // deepseek.ChatModel 实现 ToolCallingChatModel
+		toolChat: chat, // openai.ChatModel 实现 ToolCallingChatModel
 		splitter: splitter,
 		store:    store,
 		bm25:     bm25,
@@ -693,7 +695,7 @@ func (p *Pipeline) generate(
 ) (string, error) {
 	resp, err := p.chat.Generate(ctx, p.buildMessages(query, docs, history))
 	if err != nil {
-		return "", fmt.Errorf("deepseek generate: %w", err)
+		return "", fmt.Errorf("chat generate: %w", err)
 	}
 	return resp.Content, nil
 }
@@ -707,7 +709,7 @@ func (p *Pipeline) generateStream(
 ) (string, error) {
 	reader, err := p.chat.Stream(ctx, p.buildMessages(query, docs, history))
 	if err != nil {
-		return "", fmt.Errorf("deepseek stream: %w", err)
+		return "", fmt.Errorf("chat stream: %w", err)
 	}
 	defer reader.Close()
 
@@ -718,7 +720,7 @@ func (p *Pipeline) generateStream(
 			break
 		}
 		if err != nil {
-			return full.String(), fmt.Errorf("deepseek stream recv: %w", err)
+			return full.String(), fmt.Errorf("chat stream recv: %w", err)
 		}
 		if chunk == nil || chunk.Content == "" {
 			continue

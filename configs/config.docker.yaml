@@ -51,10 +51,10 @@ milvus:
   connect_timeout_seconds: 10
   init_timeout_seconds: 60
 
-deepseek:
+chat:
   api_key: ""
-  model: "deepseek-v4-flash"
-  base_url: "https://api.deepseek.com"
+  model: "deepseek-ai/DeepSeek-V4-Flash"
+  base_url: "https://api.siliconflow.cn/v1"
   max_tokens: 2048
   temperature: 0.3
   timeout_seconds: 120

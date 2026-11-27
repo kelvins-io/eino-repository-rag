@@ -54,15 +54,16 @@ milvus:
   connect_timeout_seconds: 10
   init_timeout_seconds: 60   # Indexer/Retriever（含 LoadCollection）超时；超时请检查 MinIO 对象是否丢失
 
-deepseek:
+# OpenAI 兼容对话（OpenAI / DeepSeek / SiliconFlow / 通义等 /chat/completions）
+chat:
   api_key: ""
-  model: "deepseek-v4-flash"
-  base_url: "https://api.deepseek.com"
+  model: "deepseek-ai/DeepSeek-V4-Flash"
+  base_url: "https://api.siliconflow.cn/v1"
   max_tokens: 2048
   temperature: 0.3
   timeout_seconds: 120   # 对话 / Agent / 流式生成 HTTP 超时
 
-# DeepSeek 不提供 Embedding，使用 OpenAI 兼容接口（可用 OpenAI / SiliconFlow / 通义等）
+# OpenAI 兼容 Embedding（OpenAI / SiliconFlow / 通义等）
 # dimensions: 0/省略 = 不传给 API。SiliconFlow 对 BAAI/bge-m3 传 dimensions 会返回 20015；
 # 向量库维度由 redis.vector_dim / milvus.dimension 控制（bge-m3 为 1024）。
 embedding:

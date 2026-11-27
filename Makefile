@@ -26,7 +26,7 @@ docker-build:
 	docker build -t eino-repository-rag:latest .
 	docker build -t eino-repository-rag-web:latest ./web
 
-# 依赖 + 后端/前端镜像（需 .env 中 DEEPSEEK_API_KEY / EMBEDDING_API_KEY）
+# 依赖 + 后端/前端镜像（需 .env 中 CHAT_API_KEY / EMBEDDING_API_KEY）
 docker-up:
 	docker compose --profile app --profile milvus up -d --build
 

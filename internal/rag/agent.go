@@ -32,7 +32,7 @@ func (p *Pipeline) AgentQueryStream(ctx context.Context, req QueryRequest, onEve
 		return fmt.Errorf("stream handler is required")
 	}
 	if p.toolChat == nil {
-		return fmt.Errorf("agent requires ToolCallingChatModel (deepseek)")
+		return fmt.Errorf("agent requires ToolCallingChatModel (openai-compatible chat)")
 	}
 	if req.SessionID == "" {
 		req.SessionID = uuid.NewString()

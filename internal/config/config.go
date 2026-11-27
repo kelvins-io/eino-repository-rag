@@ -18,7 +18,7 @@ type Config struct {
 	Redis       RedisConfig       `yaml:"redis"`
 	VectorIndex VectorIndexConfig `yaml:"vector_index"`
 	Milvus      MilvusConfig      `yaml:"milvus"`
-	DeepSeek    DeepSeekConfig    `yaml:"deepseek"`
+	Chat        ChatConfig        `yaml:"chat"`
 	Embedding   EmbeddingConfig   `yaml:"embedding"`
 	RAG         RAGConfig         `yaml:"rag"`
 	Rerank      RerankConfig      `yaml:"rerank"`
@@ -169,7 +169,8 @@ func (c MilvusConfig) InitTimeout() time.Duration {
 	return secondsOr(c.InitTimeoutSeconds, 60)
 }
 
-type DeepSeekConfig struct {
+// ChatConfig OpenAI 兼容对话模型（OpenAI / DeepSeek / SiliconFlow / 通义等 /chat/completions）
+type ChatConfig struct {
 	APIKey      string  `yaml:"api_key"`
 	Model       string  `yaml:"model"`
 	BaseURL     string  `yaml:"base_url"`
@@ -371,8 +372,11 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) applyEnv() {
-	if v := os.Getenv("DEEPSEEK_API_KEY"); v != "" {
-		c.DeepSeek.APIKey = v
+	if v := os.Getenv("CHAT_API_KEY"); v != "" {
+		c.Chat.APIKey = v
+	} else if v := os.Getenv("DEEPSEEK_API_KEY"); v != "" {
+		// 兼容旧环境变量名
+		c.Chat.APIKey = v
 	}
 	if v := os.Getenv("EMBEDDING_API_KEY"); v != "" {
 		c.Embedding.APIKey = v
@@ -451,7 +455,11 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("OCR_MODEL"); v != "" {
 		c.RAG.OCR.Model = v
 	}
-	applyPositiveIntEnv(&c.DeepSeek.TimeoutSeconds, "DEEPSEEK_TIMEOUT_SECONDS")
+	if os.Getenv("CHAT_TIMEOUT_SECONDS") != "" {
+		applyPositiveIntEnv(&c.Chat.TimeoutSeconds, "CHAT_TIMEOUT_SECONDS")
+	} else {
+		applyPositiveIntEnv(&c.Chat.TimeoutSeconds, "DEEPSEEK_TIMEOUT_SECONDS") // 兼容旧环境变量名
+	}
 	applyPositiveIntEnv(&c.Embedding.TimeoutSeconds, "EMBEDDING_TIMEOUT_SECONDS")
 	applyPositiveIntEnv(&c.Rerank.TimeoutSeconds, "RERANK_TIMEOUT_SECONDS")
 	applyPositiveIntEnv(&c.ASR.TimeoutSeconds, "ASR_TIMEOUT_SECONDS")
@@ -573,17 +581,17 @@ func (c *Config) setDefaults() {
 	if c.Milvus.InitTimeoutSeconds <= 0 {
 		c.Milvus.InitTimeoutSeconds = 60
 	}
-	if c.DeepSeek.Model == "" {
-		c.DeepSeek.Model = "deepseek-chat"
+	if c.Chat.Model == "" {
+		c.Chat.Model = "deepseek-ai/DeepSeek-V4-Flash"
 	}
-	if c.DeepSeek.BaseURL == "" {
-		c.DeepSeek.BaseURL = "https://api.deepseek.com"
+	if c.Chat.BaseURL == "" {
+		c.Chat.BaseURL = "https://api.siliconflow.cn/v1"
 	}
-	if c.DeepSeek.MaxTokens == 0 {
-		c.DeepSeek.MaxTokens = 2048
+	if c.Chat.MaxTokens == 0 {
+		c.Chat.MaxTokens = 2048
 	}
-	if c.DeepSeek.TimeoutSeconds <= 0 {
-		c.DeepSeek.TimeoutSeconds = 120
+	if c.Chat.TimeoutSeconds <= 0 {
+		c.Chat.TimeoutSeconds = 120
 	}
 	if c.Embedding.Model == "" {
 		c.Embedding.Model = "text-embedding-3-small"

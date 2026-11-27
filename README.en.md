@@ -29,7 +29,7 @@ Frontend details: [web/README.en.md](web/README.en.md). Mobile app: [mobile/READ
 - **Q&A feedback**: upvote/downvote/1–5 score on assistant answers; label relevant docs on user questions for document recall
 - **Retrieval observability**: chunk list, index-build history, document recall (Hit@K), citation counts
 - **Golden eval**: JSONL set + Hit@K / Recall@K / MRR (`cmd/eval`)
-- **LLM answers**: DeepSeek (default `deepseek-v4-flash`, `eino-ext/components/model/deepseek`)
+- **LLM answers**: OpenAI-compatible Chat (default SiliconFlow `deepseek-ai/DeepSeek-V4-Flash`, `eino-ext/components/model/openai`)
 - **Memory**
   - Short-term: Redis List (per session, with TTL)
   - Long-term: PostgreSQL `messages` / `conversations`
@@ -58,7 +58,7 @@ HTTP API (Gin) + JWT
                → short/long-term memory
                → Dense Retriever + BM25 (optional Hybrid/RRF)
                → cross-query RRF → Rerank (optional)
-               → DeepSeek Generate → citation check → persist memory
+               → Chat Generate → citation check → persist memory
   └─ Agent Q&A → ReAct (multi-step knowledge_retrieve) → citation check → persist memory
   └─ Speech → ASR for questions / TTS for answers (counts toward daily tenant quota)
 ```
@@ -83,12 +83,12 @@ PostgreSQL is mapped to `15433`, Redis to `16379`. Local `configs/config.yaml` d
 
 ```bash
 cp .env.example .env
-# Edit .env and set DEEPSEEK_API_KEY and EMBEDDING_API_KEY
+# Edit .env and set CHAT_API_KEY and EMBEDDING_API_KEY
 ```
 
 > Containers also honor `REDIS_PASSWORD` (empty value can override local yaml), `JWT_SECRET`, `VECTOR_INDEX_PROVIDER`, `MILVUS_ADDRESS`, and more.
 
-> DeepSeek does not ship embeddings. Configure an OpenAI-compatible embedding API (OpenAI / SiliconFlow / Tongyi, etc.).
+> Chat and embeddings both use OpenAI-compatible APIs (OpenAI / DeepSeek / SiliconFlow / Tongyi, etc.).
 > Dimensions must match the vector store: Redis uses `redis.vector_dim`, Milvus uses `milvus.dimension` (`BAAI/bge-m3` is 1024). Do not send `embedding.dimensions` for bge-m3 (SiliconFlow returns 20015).
 
 ### 3. Choose a vector backend
@@ -567,7 +567,7 @@ See `configs/config.yaml`:
 | `redis` | Short-term memory, index queue; also the vector store when `provider=redis` |
 | `vector_index` | Vector backend: `redis` / `milvus_lite` |
 | `milvus` | Connection and collection when `provider=milvus_lite` (incl. `connect_timeout_seconds` / `init_timeout_seconds`) |
-| `deepseek` | Chat LLM (default `deepseek-v4-flash`, `timeout_seconds`) |
+| `chat` | OpenAI-compatible chat LLM (default SiliconFlow `deepseek-ai/DeepSeek-V4-Flash`, `timeout_seconds`) |
 | `embedding` | OpenAI-compatible embeddings (timeout, batching, retries, concurrency) |
 | `rag` | Split / TopK / Hybrid / query rewrite / structure split / citation check / index queue / OCR / upload caps |
 | `rerank` | Cross-encoder rerank |
@@ -606,7 +606,7 @@ docker-compose.yml   # Postgres / Redis / Milvus / app / web
 ## Stack
 
 - Go + Gin (`gin-contrib/cors`) + zap
-- CloudWeGo Eino / Eino-Ext (DeepSeek, OpenAI embedding, Redis/Milvus indexer/retriever, recursive splitter)
+- CloudWeGo Eino / Eino-Ext (OpenAI Chat, OpenAI embedding, Redis/Milvus indexer/retriever, recursive splitter)
 - PostgreSQL + GORM
 - Redis Stack (short-term memory, index queue; optional vector search + BM25)
 - Milvus Standalone (optional, `milvus_lite` config)
