@@ -132,8 +132,12 @@ type Conversation struct {
 	KnowledgeBaseID uint      `gorm:"index;not null;default:0" json:"knowledge_base_id"`
 	DirectoryID     *uint     `gorm:"index" json:"directory_id"`
 	Title           string    `gorm:"size:256" json:"title"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	// Summary 滚动对话摘要；与 Redis memory:summary 双写，避免短期过期后丢失。
+	Summary string `gorm:"type:text" json:"-"`
+	// SummarizedAt 上次摘要覆盖到的消息时间（该时刻及之前已并入 Summary）；nil 表示尚未生成摘要。
+	SummarizedAt *time.Time `json:"-"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 func (Conversation) TableName() string { return "conversations" }

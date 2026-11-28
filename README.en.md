@@ -38,8 +38,8 @@ Frontend details: [web/README.en.md](web/README.en.md). Mobile app: [mobile/READ
 - **LLM answers**: OpenAI-compatible Chat (default SiliconFlow `deepseek-ai/DeepSeek-V4-Flash`, `eino-ext/components/model/openai`)
 - **Memory**
   - Short-term: Redis List (per session, with TTL)
-  - Long-term: PostgreSQL `messages` / `conversations`
-  - Compression: rolling LLM summary of older turns when over message/token budget, then trim to the token budget before prompt injection
+  - Long-term: PostgreSQL `messages` / `conversations` (Q&A text is dual-written to short- and long-term each turn)
+  - Compression: rolling LLM summary of active turns **after** the last `summarized_at` when over message/token budget; dual-write to Redis `memory:summary:{session_id}` and `conversations.summary` (with `summarized_at`); load Redis first, fall back to PG and warm Redis; then trim to the token budget before prompt injection
 
 ## Architecture
 
@@ -628,8 +628,8 @@ See `configs/config.yaml`:
 | `server` | Listen address (default `:8090`), Gin mode |
 | `log` | zap: level / encoding (`console` \| `json`); `rotate_daily` / `max_age_days` for daily rotation and retention |
 | `jwt` | HS256 secret, TTL, issuer (use `JWT_SECRET` in production) |
-| `postgres` | Import records and long-term memory (`connect_timeout_seconds`) |
-| `redis` | Short-term memory, index queue; also the vector store when `provider=redis` |
+| `postgres` | Import records, long-term messages, and conversation summaries (`conversations.summary` / `summarized_at`; `connect_timeout_seconds`) |
+| `redis` | Short-term memory, rolling-summary cache, index queue; also the vector store when `provider=redis` |
 | `vector_index` | Vector backend: `redis` / `milvus_lite` |
 | `milvus` | Connection and collection when `provider=milvus_lite` (incl. `connect_timeout_seconds` / `init_timeout_seconds`) |
 | `chat` | OpenAI-compatible chat LLM (default SiliconFlow `deepseek-ai/DeepSeek-V4-Flash`, `timeout_seconds`) |
@@ -638,7 +638,7 @@ See `configs/config.yaml`:
 | `rerank` | Cross-encoder rerank |
 | `asr` | Speech-to-text (SiliconFlow SenseVoice / OpenAI-compatible transcriptions) |
 | `tts` | Answer speech (SiliconFlow CosyVoice / OpenAI-compatible speech) |
-| `memory` | Short-term TTL, window, summary timeout, token budget |
+| `memory` | Short-term TTL/window, long-term window, summary on/off and trigger size, `keep_recent_messages`, token budget, summary timeout |
 | `agent` | ReAct Agent (`enabled` / `max_steps` / `tool_top_k`) |
 | `sync` | Link incremental sync (Cron interval / batch / webhook secret / in-flight TTL) |
 | `mcp` | MCP HTTP toggle (`enabled`, default true; stdio via `cmd/mcp`) |
@@ -691,7 +691,7 @@ internal/
   handler/           # HTTP handlers
   logger/            # zap + Gin middleware
   mcp/               # MCP tools + Streamable HTTP / stdio
-  memory/            # Short-term (Redis) + long-term (PG)
+  memory/            # Short-term (Redis) + long-term (PG) + dual-written rolling summary
   model/             # PostgreSQL models
   ocr/               # External Vision OCR client (DeepSeek-OCR)
   rag/               # Eino RAG pipeline, parsers, index queue
@@ -710,7 +710,7 @@ docker-compose.yml   # Postgres / Redis / Milvus / app / web
 - Go + Gin (`gin-contrib/cors`) + zap
 - CloudWeGo Eino / Eino-Ext (OpenAI Chat, OpenAI embedding, Redis/Milvus indexer/retriever, recursive splitter)
 - PostgreSQL + GORM
-- Redis Stack (short-term memory, index queue; optional vector search + BM25)
+- Redis Stack (short-term memory, rolling-summary cache, index queue; optional vector search + BM25)
 - Milvus Standalone (optional, `milvus_lite` config)
 - SiliconFlow-compatible Vision OCR (DeepSeek-OCR)
 - Vue 3 + Vite + Element Plus + Vue Router + Vue I18n + Axios

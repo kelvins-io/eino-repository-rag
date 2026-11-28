@@ -591,6 +591,27 @@ func (r *ConversationRepo) GetBySessionID(sessionID string) (*model.Conversation
 	return &conv, nil
 }
 
+// UpdateSummary 持久化会话滚动摘要（与 Redis 双写）。
+func (r *ConversationRepo) UpdateSummary(sessionID, summary string, summarizedAt time.Time) error {
+	if sessionID == "" {
+		return fmt.Errorf("session_id is required")
+	}
+	at := summarizedAt.UTC()
+	res := r.db.Model(&model.Conversation{}).
+		Where("session_id = ?", sessionID).
+		Updates(map[string]any{
+			"summary":       summary,
+			"summarized_at": at,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
 // ConversationListFilter 会话列表过滤
 type ConversationListFilter struct {
 	TenantID        uint
@@ -654,6 +675,26 @@ func (r *MessageRepo) CountUserBySession(sessionID string) (int64, error) {
 func (r *MessageRepo) ListBySession(sessionID string, limit int) ([]model.Message, error) {
 	var msgs []model.Message
 	q := r.db.Where("session_id = ?", sessionID).Order("id desc")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	if err := q.Find(&msgs).Error; err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
+	return msgs, nil
+}
+
+// ListBySessionAfter 返回 created_at 严格晚于 after 的消息（按时间升序）。
+// after 为零值时退化为 ListBySession。
+func (r *MessageRepo) ListBySessionAfter(sessionID string, after time.Time, limit int) ([]model.Message, error) {
+	if after.IsZero() {
+		return r.ListBySession(sessionID, limit)
+	}
+	var msgs []model.Message
+	q := r.db.Where("session_id = ? AND created_at > ?", sessionID, after.UTC()).Order("id desc")
 	if limit > 0 {
 		q = q.Limit(limit)
 	}
