@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1052,5 +1053,21 @@ func (h *KnowledgeHandler) ListSessions(c *gin.Context) {
 }
 
 func (h *KnowledgeHandler) Health(c *gin.Context) {
-	ok(c, gin.H{"status": "up"})
+	ok(c, gin.H{"status": "up", "instance": instanceID()})
+}
+
+// instanceID 标识当前进程。多实例部署用 APP_INSTANCE，否则用主机名。
+func instanceID() string {
+	if v := strings.TrimSpace(os.Getenv("APP_INSTANCE")); v != "" {
+		return v
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return "unknown"
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "unknown"
+	}
+	return host
 }

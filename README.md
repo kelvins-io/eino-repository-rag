@@ -303,8 +303,8 @@ make docker-up
 # 仅构建：make docker-build
 ```
 
-- API：http://localhost:8090
-- Web：http://localhost:5173（nginx 静态资源；`/api`、`/health` 反代到 `app`）
+- API：http://localhost:8090（实例 `app-1`）、http://localhost:8091（实例 `app-2`）
+- Web：http://localhost:5173（nginx 静态资源；`/api`、`/health` 在两个 app 实例间分流）
 - 文档 OSS（`docs-minio`）：API `localhost:19000`，控制台 `localhost:19001`（与 Milvus 的 MinIO 无关）
 
 Milvus 模式：

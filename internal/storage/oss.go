@@ -64,6 +64,15 @@ func (s *OSS) ensureBucket(ctx context.Context) error {
 		return nil
 	}
 	if err := s.client.MakeBucket(ctx, s.bucket, minio.MakeBucketOptions{}); err != nil {
+		resp := minio.ToErrorResponse(err)
+		if resp.Code == "BucketAlreadyOwnedByYou" || resp.Code == "BucketAlreadyExists" {
+			return nil
+		}
+		// 两个实例同时建桶时，后到的请求可能在错误码之外看到桶已存在。
+		exists, checkErr := s.client.BucketExists(ctx, s.bucket)
+		if checkErr == nil && exists {
+			return nil
+		}
 		return fmt.Errorf("create bucket %s: %w", s.bucket, err)
 	}
 	return nil

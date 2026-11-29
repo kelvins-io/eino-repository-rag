@@ -303,8 +303,8 @@ make docker-up
 # images only: make docker-build
 ```
 
-- API: http://localhost:8090
-- Web: http://localhost:5173 (nginx static files; `/api` and `/health` proxied to `app`)
+- API: http://localhost:8090 (instance `app-1`), http://localhost:8091 (instance `app-2`)
+- Web: http://localhost:5173 (nginx static files; `/api` and `/health` are split across the two app instances)
 - Document OSS (`docs-minio`): API `localhost:19000`, console `localhost:19001` (separate from Milvus MinIO)
 
 Milvus mode:

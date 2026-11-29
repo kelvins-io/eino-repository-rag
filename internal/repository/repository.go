@@ -962,6 +962,10 @@ func (r *TenantRepo) EnsureDefault() (*model.Tenant, error) {
 		MaxTTS:         model.DefaultTenantMaxTTS,
 	}
 	if err := r.Create(t); err != nil {
+		// 两个实例同时启动时，另一进程可能已经插入 default。
+		if existing, getErr := r.GetByCode("default"); getErr == nil {
+			return existing, nil
+		}
 		return nil, err
 	}
 	return t, nil

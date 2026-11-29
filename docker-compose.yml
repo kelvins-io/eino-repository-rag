@@ -120,17 +120,19 @@ services:
       timeout: 5s
       retries: 5
 
-  # 应用服务：docker compose --profile app up -d --build
-  app:
+  # 两个应用实例共用 Postgres / Redis / docs-minio，索引队列靠文档租约互斥。
+  # docker compose --profile app up -d --build
+  # app   → 宿主机 :8090（APP_INSTANCE=app-1）
+  # app-2 → 宿主机 :8091（APP_INSTANCE=app-2）
+  app: &app
     profiles: ["app"]
     build:
       context: .
       dockerfile: Dockerfile
     image: eino-repository-rag:latest
-    container_name: eino-rag-app
     env_file:
       - .env
-    environment:
+    environment: &app-env
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_USER: rag
@@ -139,6 +141,7 @@ services:
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ""
       SERVER_ADDR: ":8090"
+      APP_INSTANCE: app-1
       # 默认 redis 向量库；Milvus：VECTOR_INDEX_PROVIDER=milvus_lite + --profile milvus
       VECTOR_INDEX_PROVIDER: ${VECTOR_INDEX_PROVIDER:-redis}
       MILVUS_ADDRESS: ${MILVUS_ADDRESS:-milvus:19530}
@@ -168,8 +171,20 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+    container_name: eino-rag-app
+    hostname: app-1
 
-  # 前端：nginx 静态资源 + 反代 {VITE_BASE}/api、/health → app
+  app-2:
+    <<: *app
+    container_name: eino-rag-app-2
+    hostname: app-2
+    environment:
+      <<: *app-env
+      APP_INSTANCE: app-2
+    ports:
+      - "8091:8090"
+
+  # 前端：nginx 静态资源 + 反代 {VITE_BASE}/api、/health，在 app / app-2 间分流
   web:
     profiles: ["app"]
     build:
@@ -184,6 +199,8 @@ services:
       - "5173:80"
     depends_on:
       app:
+        condition: service_healthy
+      app-2:
         condition: service_healthy
 
 volumes:

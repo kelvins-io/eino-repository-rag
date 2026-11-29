@@ -1645,6 +1645,10 @@ components:
         status:
           type: string
           example: up
+        instance:
+          type: string
+          description: 当前进程标识。Docker 多实例为 APP_INSTANCE（app-1 / app-2），未设置时为主机名
+          example: app-1
     Deleted:
       type: object
       required: [deleted]
