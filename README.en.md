@@ -73,7 +73,7 @@ HTTP API (Gin) + JWT
   └─ Speech → ASR for questions / TTS for answers (counts toward daily tenant quota)
 ```
 
-Index queue keys: `kb:index:queue` (pending) / `kb:index:active` (in-flight, requeued on startup) / `kb:index:dlq` (dead letter). `rag.index_workers` sets concurrency; failures retry up to `index_max_retries`.
+Index queue keys: `kb:index:queue` (pending) / `kb:index:active` (in-flight) / `kb:index:dlq` (dead letter) / `kb:index:lock:<doc_id>` (execution lease). When several instances share one Redis, a document lease keeps the same document from being indexed concurrently; only in-flight jobs with an expired lease are moved back to the pending queue. After a crash, re-index waits at most `index_lock_ttl_seconds` (default 30). `rag.index_workers` sets concurrency; failures retry up to `index_max_retries`.
 
 ## Quick start
 
@@ -651,7 +651,7 @@ Tools cover knowledge-base / directory / document CRUD, import & sync, `ask` / `
 
 **HTTP (with `cmd/server`)**: when `mcp.enabled: true` (default), mount is `http://localhost:8090/mcp` with `Authorization: Bearer <JWT>`.
 
-**stdio (`cmd/mcp`)**: boots the same Postgres / Redis / index-queue stack as the main server. Do **not** run it alongside `cmd/server` against the same queue; prefer HTTP in production and stdio for a single local process.
+**stdio (`cmd/mcp`)**: boots the same Postgres / Redis / index-queue stack as the main server. Do **not** run it alongside `cmd/server` on the same queue, so two worker pools do not compete; a lease still prevents the same document from being indexed in parallel if both run. Prefer HTTP in production and stdio for a single local process.
 
 ```bash
 export RAG_MCP_TOKEN='<JWT from login>'

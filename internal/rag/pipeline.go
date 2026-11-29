@@ -296,7 +296,10 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 		}
 	}
 
-	// 写入前先清掉旧向量，避免 reindex 残留污染检索
+	// 写入前先清掉旧向量，避免 reindex 残留污染检索。租约已失效则停手，留给持有者或过期回灌。
+	if err := p.guardIndexLease(ctx, docID); err != nil {
+		return err
+	}
 	docIDStr := strconv.FormatUint(uint64(doc.ID), 10)
 	if err := p.store.DeleteByDocID(ctx, docIDStr); err != nil {
 		p.failDocument(ctx, docID, err.Error())
@@ -309,6 +312,9 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 		}
 	}
 
+	if err := p.guardIndexLease(ctx, docID); err != nil {
+		return err
+	}
 	logger.S().Infof("[rag] indexing document id=%d format=%s chunks=%d store_docs=%d multi_vector=%v",
 		docID, parsed.Format, len(chunks), len(storeDocs), p.cfg.RAG.MultiVectorEnabled)
 	if err := p.store.Store(ctx, storeDocs); err != nil {
@@ -333,6 +339,17 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 	}
 	logger.S().Infof("[rag] indexed document id=%d format=%s chunks=%d provider=%s",
 		docID, parsed.Format, len(chunks), p.cfg.VectorIndex.Provider)
+	return nil
+}
+
+// guardIndexLease 在删旧向量和写入前核对租约。对不上按取消处理，不把文档标成失败。
+func (p *Pipeline) guardIndexLease(ctx context.Context, docID uint) error {
+	if err := ensureIndexLease(ctx); err != nil {
+		if !errors.Is(err, errLeaseLost) && !errors.Is(err, context.Canceled) {
+			p.failDocument(ctx, docID, err.Error())
+		}
+		return err
+	}
 	return nil
 }
 

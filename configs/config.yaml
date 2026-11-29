@@ -108,6 +108,9 @@ rag:
   index_active_key: "kb:index:active"
   index_dlq_key: "kb:index:dlq"
   index_dedup_key: "kb:index:queued"
+  # 文档索引租约（秒）。执行中按 TTL/3 续期；崩溃后最多等待该时长再被其他实例回灌
+  index_lock_ttl_seconds: 30
+  index_lock_key_prefix: "kb:index:lock:"
   # Query 改写 / 多路召回：LLM 生成 N 条改写，与原 query 分别检索后 RRF 融合
   query_expand_enabled: true
   query_expand_n: 2

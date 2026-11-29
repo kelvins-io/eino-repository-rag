@@ -73,7 +73,7 @@ HTTP API (Gin) + JWT
   └─ 语音 → ASR 转写提问 / TTS 朗读回答（计入租户日配额）
 ```
 
-索引队列：`kb:index:queue`（等待） / `kb:index:active`（在途，启动回灌） / `kb:index:dlq`（死信）；`rag.index_workers` 控制并发，失败按 `index_max_retries` 重试。
+索引队列：`kb:index:queue`（等待） / `kb:index:active`（在途） / `kb:index:dlq`（死信） / `kb:index:lock:<doc_id>`（执行租约）。多实例共用同一个 Redis 时，同一文档靠租约互斥；只有没有有效租约的在途任务才会被搬回等待队列。持有者崩溃后，重新索引最多等待一个 `index_lock_ttl_seconds`（默认 30 秒）。`rag.index_workers` 控制并发，失败按 `index_max_retries` 重试。
 
 ## 快速开始
 
@@ -661,7 +661,7 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 
 **HTTP（随 `cmd/server`）**：`mcp.enabled: true`（默认）时挂载 `http://localhost:8090/mcp`，请求头 `Authorization: Bearer <JWT>`。
 
-**stdio（`cmd/mcp`）**：会拉起与主服务相同的依赖（Postgres / Redis / 索引队列）。**不要**与 `cmd/server` 同时对同一套依赖抢队列；本地单进程调试用 stdio，生产优先 HTTP。
+**stdio（`cmd/mcp`）**：会拉起与主服务相同的依赖（Postgres / Redis / 索引队列）。**不要**与 `cmd/server` 同时消费同一队列，以免两套 worker 抢任务；即便同时跑，租约也会避免同一文档被并行索引。本地单进程调试用 stdio，生产优先 HTTP。
 
 ```bash
 # 优先 JWT

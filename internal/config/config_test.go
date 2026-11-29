@@ -97,6 +97,9 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 		t.Fatalf("sync defaults interval=%d batch=%d ttl=%d",
 			c.Sync.IntervalMinutes, c.Sync.BatchSize, c.Sync.InflightTTLSeconds)
 	}
+	if c.RAG.IndexLockTTLSeconds != 30 || c.RAG.IndexLockKeyPrefix != "kb:index:lock:" {
+		t.Fatalf("index lock ttl=%d prefix=%s", c.RAG.IndexLockTTLSeconds, c.RAG.IndexLockKeyPrefix)
+	}
 	if c.RAG.MMRLambda != 0.5 || c.RAG.NeighborWindow != 1 {
 		t.Fatalf("rag mmr/neighbor defaults lambda=%v window=%d", c.RAG.MMRLambda, c.RAG.NeighborWindow)
 	}

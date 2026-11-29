@@ -277,6 +277,11 @@ type RAGConfig struct {
 	IndexDLQKey string `yaml:"index_dlq_key"`
 	// IndexDedupKey Redis 去重 Set（排队/执行中的 doc_id）
 	IndexDedupKey string `yaml:"index_dedup_key"`
+	// IndexLockTTLSeconds 文档索引租约秒数；执行中按 TTL/3 续期。0 表示 30 秒。
+	// 持有者崩溃后，其他实例最多等待该时长再回灌。
+	IndexLockTTLSeconds int `yaml:"index_lock_ttl_seconds"`
+	// IndexLockKeyPrefix 文档索引租约键前缀，完整键为 prefix + doc_id
+	IndexLockKeyPrefix string `yaml:"index_lock_key_prefix"`
 
 	// QueryExpandEnabled 启用 LLM Query 改写 / 多路召回（原 query + N 条改写后分别检索再 RRF）
 	QueryExpandEnabled bool `yaml:"query_expand_enabled"`
@@ -822,6 +827,12 @@ func (c *Config) setDefaults() {
 	}
 	if c.RAG.IndexDedupKey == "" {
 		c.RAG.IndexDedupKey = "kb:index:queued"
+	}
+	if c.RAG.IndexLockTTLSeconds <= 0 {
+		c.RAG.IndexLockTTLSeconds = 30
+	}
+	if c.RAG.IndexLockKeyPrefix == "" {
+		c.RAG.IndexLockKeyPrefix = "kb:index:lock:"
 	}
 	if c.RAG.QueryExpandN <= 0 {
 		c.RAG.QueryExpandN = 2
