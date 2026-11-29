@@ -40,6 +40,7 @@ Frontend details: [web/README.en.md](web/README.en.md). Mobile app: [mobile/READ
   - Short-term: Redis List (per session, with TTL)
   - Long-term: PostgreSQL `messages` / `conversations` (Q&A text is dual-written to short- and long-term each turn)
   - Compression: rolling LLM summary of active turns **after** the last `summarized_at` when over message/token budget; dual-write to Redis `memory:summary:{session_id}` and `conversations.summary` (with `summarized_at`); load Redis first, fall back to PG and warm Redis; then trim to the token budget before prompt injection
+  - User memory: cross-session summary is scoped by **tenant + user + knowledge base** (Redis `memory:user_cross:…` / `user_memories`); long-term profile is scoped by **tenant + user** and shared across knowledge bases (Redis `memory:user_profile:…` / `user_profiles`). After a session summary is saved, merge cross-session memory and periodically refine the profile; prompt order is profile → cross-session summary → session summary → recent turns (`anonymous` skipped)
 
 ## Architecture
 
@@ -628,8 +629,8 @@ See `configs/config.yaml`:
 | `server` | Listen address (default `:8090`), Gin mode |
 | `log` | zap: level / encoding (`console` \| `json`); `rotate_daily` / `max_age_days` for daily rotation and retention |
 | `jwt` | HS256 secret, TTL, issuer (use `JWT_SECRET` in production) |
-| `postgres` | Import records, long-term messages, and conversation summaries (`conversations.summary` / `summarized_at`; `connect_timeout_seconds`) |
-| `redis` | Short-term memory, rolling-summary cache, index queue; also the vector store when `provider=redis` |
+| `postgres` | Import records, long-term messages, session summaries, and user memory (`conversations.summary` / `user_memories` / `user_profiles`; `connect_timeout_seconds`) |
+| `redis` | Short-term memory, session/user summary cache, index queue; also the vector store when `provider=redis` |
 | `vector_index` | Vector backend: `redis` / `milvus_lite` |
 | `milvus` | Connection and collection when `provider=milvus_lite` (incl. `connect_timeout_seconds` / `init_timeout_seconds`) |
 | `chat` | OpenAI-compatible chat LLM (default SiliconFlow `deepseek-ai/DeepSeek-V4-Flash`, `timeout_seconds`) |
@@ -638,7 +639,7 @@ See `configs/config.yaml`:
 | `rerank` | Cross-encoder rerank |
 | `asr` | Speech-to-text (SiliconFlow SenseVoice / OpenAI-compatible transcriptions) |
 | `tts` | Answer speech (SiliconFlow CosyVoice / OpenAI-compatible speech) |
-| `memory` | Short-term TTL/window, long-term window, summary on/off and trigger size, `keep_recent_messages`, token budget, summary timeout |
+| `memory` | Short-term TTL/window, long-term window, session summary on/off and trigger, `keep_recent_messages`, token budget; user-memory toggles, TTL, inject budget, `profile_update_every_n_merges` |
 | `agent` | ReAct Agent (`enabled` / `max_steps` / `tool_top_k`) |
 | `sync` | Link incremental sync (Cron interval / batch / webhook secret / in-flight TTL) |
 | `mcp` | MCP HTTP toggle (`enabled`, default true; stdio via `cmd/mcp`) |
@@ -691,7 +692,7 @@ internal/
   handler/           # HTTP handlers
   logger/            # zap + Gin middleware
   mcp/               # MCP tools + Streamable HTTP / stdio
-  memory/            # Short-term (Redis) + long-term (PG) + dual-written rolling summary
+  memory/            # Short-term (Redis) + long-term (PG) + session/user rolling summary and profile
   model/             # PostgreSQL models
   ocr/               # External Vision OCR client (DeepSeek-OCR)
   rag/               # Eino RAG pipeline, parsers, index queue

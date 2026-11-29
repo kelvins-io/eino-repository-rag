@@ -142,6 +142,36 @@ type Conversation struct {
 
 func (Conversation) TableName() string { return "conversations" }
 
+// UserMemory 跨会话滚动摘要（租户 + 用户 + 知识库隔离）。
+type UserMemory struct {
+	ID              uint   `gorm:"primaryKey" json:"id"`
+	TenantID        uint   `gorm:"uniqueIndex:uk_user_memory_scope;not null;default:0" json:"tenant_id"`
+	UserID          string `gorm:"size:64;uniqueIndex:uk_user_memory_scope;not null" json:"user_id"`
+	KnowledgeBaseID uint   `gorm:"uniqueIndex:uk_user_memory_scope;not null;default:0" json:"knowledge_base_id"`
+	// CrossSummary 近期多会话滚动摘要。
+	CrossSummary      string     `gorm:"type:text" json:"-"`
+	CrossSummarizedAt *time.Time `json:"-"`
+	// CrossMergeCount 自上次画像更新以来的跨会话合并次数（按知识库计）。
+	CrossMergeCount int       `gorm:"not null;default:0" json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+func (UserMemory) TableName() string { return "user_memories" }
+
+// UserProfile 用户长期画像（租户 + 用户隔离，跨知识库共用）。
+type UserProfile struct {
+	ID               uint       `gorm:"primaryKey" json:"id"`
+	TenantID         uint       `gorm:"uniqueIndex:uk_user_profile_scope;not null;default:0" json:"tenant_id"`
+	UserID           string     `gorm:"size:64;uniqueIndex:uk_user_profile_scope;not null" json:"user_id"`
+	Profile          string     `gorm:"type:text" json:"-"`
+	ProfileUpdatedAt *time.Time `json:"-"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+func (UserProfile) TableName() string { return "user_profiles" }
+
 // MessageRole 消息角色
 type MessageRole string
 

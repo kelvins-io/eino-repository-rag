@@ -42,6 +42,8 @@ func NewPostgres(cfg config.PostgresConfig) (*gorm.DB, error) {
 		&model.DocumentIndexBuild{},
 		&model.Conversation{},
 		&model.Message{},
+		&model.UserMemory{},
+		&model.UserProfile{},
 		&model.MessageFeedback{},
 		&model.RetrievalHit{},
 		&model.RetrievalLabel{},
@@ -705,6 +707,131 @@ func (r *MessageRepo) ListBySessionAfter(sessionID string, after time.Time, limi
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
 	return msgs, nil
+}
+
+type UserMemoryRepo struct {
+	db *gorm.DB
+}
+
+func NewUserMemoryRepo(db *gorm.DB) *UserMemoryRepo {
+	return &UserMemoryRepo{db: db}
+}
+
+func (r *UserMemoryRepo) Get(tenantID uint, userID string, knowledgeBaseID uint) (*model.UserMemory, error) {
+	var row model.UserMemory
+	err := r.db.Where("tenant_id = ? AND user_id = ? AND knowledge_base_id = ?", tenantID, userID, knowledgeBaseID).
+		First(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// UpsertCrossSummary 写入跨会话摘要并设置自上次画像以来的合并计数。
+func (r *UserMemoryRepo) UpsertCrossSummary(
+	tenantID uint,
+	userID string,
+	knowledgeBaseID uint,
+	crossSummary string,
+	crossAt time.Time,
+	crossMergeCount int,
+) error {
+	now := time.Now().UTC()
+	at := crossAt.UTC()
+	var existing model.UserMemory
+	err := r.db.Where("tenant_id = ? AND user_id = ? AND knowledge_base_id = ?", tenantID, userID, knowledgeBaseID).
+		First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row := model.UserMemory{
+			TenantID:          tenantID,
+			UserID:            userID,
+			KnowledgeBaseID:   knowledgeBaseID,
+			CrossSummary:      crossSummary,
+			CrossSummarizedAt: &at,
+			CrossMergeCount:   crossMergeCount,
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		}
+		return r.db.Create(&row).Error
+	}
+	if err != nil {
+		return err
+	}
+	return r.db.Model(&existing).Updates(map[string]any{
+		"cross_summary":       crossSummary,
+		"cross_summarized_at": at,
+		"cross_merge_count":   crossMergeCount,
+		"updated_at":          now,
+	}).Error
+}
+
+// UpsertCross 写入跨会话摘要与合并计数。
+func (r *UserMemoryRepo) UpsertCross(row *model.UserMemory) error {
+	if row == nil {
+		return fmt.Errorf("nil user memory")
+	}
+	now := time.Now().UTC()
+	var existing model.UserMemory
+	err := r.db.Where("tenant_id = ? AND user_id = ? AND knowledge_base_id = ?",
+		row.TenantID, row.UserID, row.KnowledgeBaseID).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row.CreatedAt = now
+		row.UpdatedAt = now
+		return r.db.Create(row).Error
+	}
+	if err != nil {
+		return err
+	}
+	return r.db.Model(&existing).Updates(map[string]any{
+		"cross_summary":       row.CrossSummary,
+		"cross_summarized_at": row.CrossSummarizedAt,
+		"cross_merge_count":   row.CrossMergeCount,
+		"updated_at":          now,
+	}).Error
+}
+
+type UserProfileRepo struct {
+	db *gorm.DB
+}
+
+func NewUserProfileRepo(db *gorm.DB) *UserProfileRepo {
+	return &UserProfileRepo{db: db}
+}
+
+func (r *UserProfileRepo) Get(tenantID uint, userID string) (*model.UserProfile, error) {
+	var row model.UserProfile
+	err := r.db.Where("tenant_id = ? AND user_id = ?", tenantID, userID).First(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// Upsert 写入租户+用户级画像。
+func (r *UserProfileRepo) Upsert(tenantID uint, userID, profile string, profileAt time.Time) error {
+	now := time.Now().UTC()
+	at := profileAt.UTC()
+	var existing model.UserProfile
+	err := r.db.Where("tenant_id = ? AND user_id = ?", tenantID, userID).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row := model.UserProfile{
+			TenantID:         tenantID,
+			UserID:           userID,
+			Profile:          profile,
+			ProfileUpdatedAt: &at,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		}
+		return r.db.Create(&row).Error
+	}
+	if err != nil {
+		return err
+	}
+	return r.db.Model(&existing).Updates(map[string]any{
+		"profile":            profile,
+		"profile_updated_at": at,
+		"updated_at":         now,
+	}).Error
 }
 
 type TenantRepo struct {

@@ -58,6 +58,8 @@ func main() {
 	convRepo := repository.NewConversationRepo(db)
 	msgRepo := repository.NewMessageRepo(db)
 	memMgr := memory.NewManager(rdb, msgRepo, convRepo, cfg.Memory)
+	memMgr.SetUserMemoryRepo(repository.NewUserMemoryRepo(db))
+	memMgr.SetUserProfileRepo(repository.NewUserProfileRepo(db))
 
 	pipeline, err := rag.NewPipeline(context.Background(), cfg, rdb, docRepo, memMgr)
 	if err != nil {

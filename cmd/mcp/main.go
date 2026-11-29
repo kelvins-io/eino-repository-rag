@@ -87,6 +87,8 @@ func main() {
 
 	memMgr := memory.NewManager(rdb, msgRepo, convRepo, cfg.Memory)
 	memMgr.SetTenantRepo(tenantRepo)
+	memMgr.SetUserMemoryRepo(repository.NewUserMemoryRepo(db))
+	memMgr.SetUserProfileRepo(repository.NewUserProfileRepo(db))
 
 	pipeline, err := rag.NewPipeline(context.Background(), cfg, rdb, docRepo, memMgr)
 	if err != nil {

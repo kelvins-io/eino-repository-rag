@@ -188,6 +188,13 @@ memory:
   # 活跃历史超过该条数时，将更早部分折叠进摘要
   summary_trigger_messages: 8
   summary_timeout_seconds: 30
+  # 用户级记忆（租户+用户+知识库）：画像 + 跨会话摘要
+  user_memory_enabled: true
+  user_profile_enabled: true
+  cross_session_summary_enabled: true
+  user_memory_ttl_minutes: 1440
+  user_memory_token_budget: 800
+  profile_update_every_n_merges: 2
 
 # ReAct Agent：多步 knowledge_retrieve；enabled=false 时不注册 /chat/agent
 agent:

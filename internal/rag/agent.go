@@ -23,6 +23,7 @@ import (
 
 const agentPersona = `你是企业知识库 Agent。回答用户问题前，必须先调用 knowledge_retrieve 工具检索知识库。
 可多次检索以补全不同角度的信息。请仅依据工具返回的片段作答；片段编号为 [n]，引用时只能使用这些编号。
+用户画像与跨会话摘要仅作背景参考，仍以本会话与检索结果为准；勿编造未出现的信息。
 若检索结果不足以回答，请明确说明「根据现有知识库无法确定」，不要编造。
 回答使用简洁中文。`
 
@@ -58,7 +59,11 @@ func (p *Pipeline) AgentQueryStream(ctx context.Context, req QueryRequest, onEve
 	}
 	_ = onEvent(StreamEvent{Type: StreamEventStep, Step: 0, Message: "启动 ReAct Agent"})
 
-	history, err := p.mem.BuildContextForPrompt(ctx, req.SessionID)
+	history, err := p.mem.BuildContextForPrompt(ctx, req.SessionID, memory.MemoryScope{
+		TenantID:        req.TenantID,
+		UserID:          req.UserID,
+		KnowledgeBaseID: req.KnowledgeBaseID,
+	})
 	if err != nil {
 		return fmt.Errorf("load memory: %w", err)
 	}
@@ -204,6 +209,18 @@ func (p *Pipeline) AgentQueryStream(ctx context.Context, req QueryRequest, onEve
 
 func buildAgentInputMessages(query string, history *memory.ContextPack) []*schema.Message {
 	messages := make([]*schema.Message, 0, 8)
+	if history != nil && history.Profile != "" {
+		messages = append(messages, &schema.Message{
+			Role:    schema.System,
+			Content: "用户画像:\n" + history.Profile,
+		})
+	}
+	if history != nil && history.CrossSessionSummary != "" {
+		messages = append(messages, &schema.Message{
+			Role:    schema.System,
+			Content: "跨会话摘要:\n" + history.CrossSessionSummary,
+		})
+	}
 	if history != nil && history.Summary != "" {
 		messages = append(messages, &schema.Message{
 			Role:    schema.System,

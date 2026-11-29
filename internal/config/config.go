@@ -420,6 +420,38 @@ type MemoryConfig struct {
 	SummaryTriggerMessages int `yaml:"summary_trigger_messages"`
 	// SummaryTimeoutSeconds 滚动摘要 LLM 调用超时；0 表示 30s
 	SummaryTimeoutSeconds int `yaml:"summary_timeout_seconds"`
+
+	// UserMemoryEnabled 总开关：用户级画像 + 跨会话摘要；nil 默认开启
+	UserMemoryEnabled *bool `yaml:"user_memory_enabled"`
+	// UserProfileEnabled 是否维护并注入用户画像；nil 默认开启
+	UserProfileEnabled *bool `yaml:"user_profile_enabled"`
+	// CrossSessionSummaryEnabled 是否维护并注入跨会话摘要；nil 默认开启
+	CrossSessionSummaryEnabled *bool `yaml:"cross_session_summary_enabled"`
+	// UserMemoryTTLMinutes Redis 用户记忆 TTL；0 表示 1440（24h）
+	UserMemoryTTLMinutes int `yaml:"user_memory_ttl_minutes"`
+	// UserMemoryTokenBudget 画像+跨会话合计注入 token 预算；0 表示 800
+	UserMemoryTokenBudget int `yaml:"user_memory_token_budget"`
+	// ProfileUpdateEveryNMerges 每 N 次跨会话合并后更新画像；0 表示 2
+	ProfileUpdateEveryNMerges int `yaml:"profile_update_every_n_merges"`
+}
+
+func boolOrDefault(p *bool, def bool) bool {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
+func (c MemoryConfig) UserMemoryOn() bool {
+	return boolOrDefault(c.UserMemoryEnabled, true)
+}
+
+func (c MemoryConfig) UserProfileOn() bool {
+	return c.UserMemoryOn() && boolOrDefault(c.UserProfileEnabled, true)
+}
+
+func (c MemoryConfig) CrossSessionSummaryOn() bool {
+	return c.UserMemoryOn() && boolOrDefault(c.CrossSessionSummaryEnabled, true)
 }
 
 func Load(path string) (*Config, error) {
@@ -854,6 +886,15 @@ func (c *Config) setDefaults() {
 	}
 	if c.Memory.SummaryTimeoutSeconds <= 0 {
 		c.Memory.SummaryTimeoutSeconds = 30
+	}
+	if c.Memory.UserMemoryTTLMinutes <= 0 {
+		c.Memory.UserMemoryTTLMinutes = 1440
+	}
+	if c.Memory.UserMemoryTokenBudget <= 0 {
+		c.Memory.UserMemoryTokenBudget = 800
+	}
+	if c.Memory.ProfileUpdateEveryNMerges <= 0 {
+		c.Memory.ProfileUpdateEveryNMerges = 2
 	}
 	if c.Agent.MaxSteps <= 0 {
 		c.Agent.MaxSteps = 4

@@ -35,6 +35,20 @@ func (s *stubSummarizer) Summarize(_ context.Context, previousSummary string, tu
 	return previousSummary + "|摘要v2:" + turns[0].Content, nil
 }
 
+func (s *stubSummarizer) MergeCrossSession(_ context.Context, previousCross, sessionSummary string) (string, error) {
+	if previousCross == "" {
+		return "跨会话:" + sessionSummary, nil
+	}
+	return previousCross + "|" + sessionSummary, nil
+}
+
+func (s *stubSummarizer) UpdateProfile(_ context.Context, previousProfile, crossOrSessionSummary string) (string, error) {
+	if previousProfile == "" {
+		return "画像:" + crossOrSessionSummary, nil
+	}
+	return previousProfile + "|" + crossOrSessionSummary, nil
+}
+
 func TestSummaryDualWriteIntegration(t *testing.T) {
 	if os.Getenv("INTEGRATION") != "1" {
 		t.Skip("set INTEGRATION=1 to run against docker postgres/redis")
@@ -73,6 +87,7 @@ func TestSummaryDualWriteIntegration(t *testing.T) {
 
 	msgRepo := repository.NewMessageRepo(db)
 	convRepo := repository.NewConversationRepo(db)
+	umOff := false
 	mgr := NewManager(rdb, msgRepo, convRepo, config.MemoryConfig{
 		ShortTermTTLMinutes:    60,
 		ShortTermMaxMessages:   20,
@@ -81,6 +96,7 @@ func TestSummaryDualWriteIntegration(t *testing.T) {
 		KeepRecentMessages:     2,
 		SummaryEnabled:         true,
 		SummaryTriggerMessages: 4,
+		UserMemoryEnabled:      &umOff, // 本用例只验会话摘要双写
 	})
 	stub := &stubSummarizer{}
 	mgr.SetSummarizer(stub)
@@ -120,7 +136,8 @@ func TestSummaryDualWriteIntegration(t *testing.T) {
 	}
 	_ = rdb.Expire(ctx, shortKey(sessionID), time.Hour).Err()
 
-	pack, err := mgr.BuildContextForPrompt(ctx, sessionID)
+	scope := MemoryScope{TenantID: 1, UserID: "it-user", KnowledgeBaseID: 1}
+	pack, err := mgr.BuildContextForPrompt(ctx, sessionID, scope)
 	if err != nil {
 		t.Fatalf("first summarize: %v", err)
 	}
@@ -183,7 +200,7 @@ func TestSummaryDualWriteIntegration(t *testing.T) {
 		_ = db.Model(msg).Update("created_at", ts).Error
 	}
 
-	pack2, err := mgr.BuildContextForPrompt(ctx, sessionID)
+	pack2, err := mgr.BuildContextForPrompt(ctx, sessionID, scope)
 	if err != nil {
 		t.Fatalf("second summarize: %v", err)
 	}

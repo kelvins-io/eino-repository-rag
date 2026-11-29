@@ -23,19 +23,28 @@ type ChatTurn struct {
 
 // Manager 统一管理短期（Redis）与长期（PostgreSQL）记忆
 type Manager struct {
-	rdb      *redis.Client
-	msgRepo  *repository.MessageRepo
-	convRepo *repository.ConversationRepo
-	tenants  *repository.TenantRepo
-	ttl      time.Duration
-	shortMax int
-	longMax  int
+	rdb             *redis.Client
+	msgRepo         *repository.MessageRepo
+	convRepo        *repository.ConversationRepo
+	userMemRepo     *repository.UserMemoryRepo
+	userProfileRepo *repository.UserProfileRepo
+	tenants         *repository.TenantRepo
+	ttl         time.Duration
+	shortMax    int
+	longMax     int
 
 	tokenBudget    int
 	keepRecent     int
 	summaryEnabled bool
 	summaryTrigger int
 	summarizer     Summarizer
+
+	userMemoryOn   bool
+	userProfileOn  bool
+	crossSessionOn bool
+	userMemoryTTL  time.Duration
+	userTokenBudget int
+	profileEveryN  int
 }
 
 func NewManager(
@@ -45,16 +54,22 @@ func NewManager(
 	cfg config.MemoryConfig,
 ) *Manager {
 	return &Manager{
-		rdb:            rdb,
-		msgRepo:        msgRepo,
-		convRepo:       convRepo,
-		ttl:            time.Duration(cfg.ShortTermTTLMinutes) * time.Minute,
-		shortMax:       cfg.ShortTermMaxMessages,
-		longMax:        cfg.LongTermMaxMessages,
-		tokenBudget:    cfg.ContextTokenBudget,
-		keepRecent:     cfg.KeepRecentMessages,
-		summaryEnabled: cfg.SummaryEnabled,
-		summaryTrigger: cfg.SummaryTriggerMessages,
+		rdb:             rdb,
+		msgRepo:         msgRepo,
+		convRepo:        convRepo,
+		ttl:             time.Duration(cfg.ShortTermTTLMinutes) * time.Minute,
+		shortMax:        cfg.ShortTermMaxMessages,
+		longMax:         cfg.LongTermMaxMessages,
+		tokenBudget:     cfg.ContextTokenBudget,
+		keepRecent:      cfg.KeepRecentMessages,
+		summaryEnabled:  cfg.SummaryEnabled,
+		summaryTrigger:  cfg.SummaryTriggerMessages,
+		userMemoryOn:    cfg.UserMemoryOn(),
+		userProfileOn:   cfg.UserProfileOn(),
+		crossSessionOn:  cfg.CrossSessionSummaryOn(),
+		userMemoryTTL:   time.Duration(cfg.UserMemoryTTLMinutes) * time.Minute,
+		userTokenBudget: cfg.UserMemoryTokenBudget,
+		profileEveryN:   cfg.ProfileUpdateEveryNMerges,
 	}
 }
 
@@ -62,6 +77,20 @@ func NewManager(
 func (m *Manager) SetTenantRepo(tenants *repository.TenantRepo) {
 	if m != nil {
 		m.tenants = tenants
+	}
+}
+
+// SetUserMemoryRepo 注入跨会话摘要仓储（租户+用户+知识库）。
+func (m *Manager) SetUserMemoryRepo(repo *repository.UserMemoryRepo) {
+	if m != nil {
+		m.userMemRepo = repo
+	}
+}
+
+// SetUserProfileRepo 注入用户画像仓储（租户+用户）。
+func (m *Manager) SetUserProfileRepo(repo *repository.UserProfileRepo) {
+	if m != nil {
+		m.userProfileRepo = repo
 	}
 }
 

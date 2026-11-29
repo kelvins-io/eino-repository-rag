@@ -18,12 +18,16 @@ import (
 // Summarizer 将较早的多轮对话压缩为摘要（由 RAG 层注入 LLM 实现）。
 type Summarizer interface {
 	Summarize(ctx context.Context, previousSummary string, turns []ChatTurn) (string, error)
+	MergeCrossSession(ctx context.Context, previousCross, sessionSummary string) (string, error)
+	UpdateProfile(ctx context.Context, previousProfile, crossOrSessionSummary string) (string, error)
 }
 
-// ContextPack 供生成阶段使用的历史上下文（摘要 + 最近原文）。
+// ContextPack 供生成阶段使用的历史上下文（摘要 + 最近原文 + 用户级记忆）。
 type ContextPack struct {
-	Summary string
-	Turns   []ChatTurn
+	Summary             string
+	Turns               []ChatTurn
+	Profile             string
+	CrossSessionSummary string
 }
 
 // storedSummary 会话滚动摘要（Redis / PG 双写）。
@@ -181,8 +185,9 @@ func filterTurnsAfter(turns []ChatTurn, after time.Time) []ChatTurn {
 // 策略：
 //  1. 优先 Redis 读摘要，缺失回退 PG；活跃原文为「上次摘要时间之后」的对话
 //  2. 超出条数/预算时，将较早活跃原文交给 LLM 与已有摘要合并，并双写 Redis+PG
-//  3. 最终按 token 预算丢弃最旧原文或截断摘要
-func (m *Manager) BuildContextForPrompt(ctx context.Context, sessionID string) (*ContextPack, error) {
+//  3. 会话摘要落盘后合并用户级跨会话摘要 / 画像
+//  4. 最终按 token 预算丢弃最旧原文或截断摘要；用户记忆单独预算
+func (m *Manager) BuildContextForPrompt(ctx context.Context, sessionID string, scope MemoryScope) (*ContextPack, error) {
 	stored, err := m.loadSummary(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("load summary: %w", err)
@@ -191,6 +196,15 @@ func (m *Manager) BuildContextForPrompt(ctx context.Context, sessionID string) (
 	turns, err := m.activeTurnsForSummary(ctx, sessionID, stored.SummarizedAt)
 	if err != nil {
 		return nil, err
+	}
+
+	userPack, uerr := m.loadUserMemory(ctx, scope)
+	if uerr != nil {
+		logger.L().Warn("load user memory failed",
+			zap.String("session", sessionID),
+			zap.Error(uerr),
+		)
+		userPack = UserMemoryPack{}
 	}
 
 	keepRecent := m.keepRecent
@@ -203,6 +217,7 @@ func (m *Manager) BuildContextForPrompt(ctx context.Context, sessionID string) (
 	}
 
 	summaryContent := stored.Content
+	sessionSummarySaved := false
 
 	// 有摘要时限制参与折叠的活跃原文规模，避免一次塞入过多轮次
 	maxActive := keepRecent + trigger
@@ -245,6 +260,8 @@ func (m *Manager) BuildContextForPrompt(ctx context.Context, sessionID string) (
 					zap.String("session", sessionID),
 					zap.Error(saveErr),
 				)
+			} else {
+				sessionSummarySaved = true
 			}
 			if trimErr := m.trimShortTerm(ctx, sessionID, keepRecent); trimErr != nil {
 				logger.L().Warn("trim short-term failed",
@@ -255,6 +272,30 @@ func (m *Manager) BuildContextForPrompt(ctx context.Context, sessionID string) (
 		}
 	}
 
+	if sessionSummarySaved {
+		m.mergeCrossSessionAfterSessionSummary(ctx, scope, summaryContent)
+		// 合并后重新加载，使本轮即可注入最新用户记忆
+		if refreshed, rerr := m.loadUserMemory(ctx, scope); rerr == nil {
+			userPack = refreshed
+		}
+	}
+
 	summaryContent, turns = FitToTokenBudget(summaryContent, turns, m.tokenBudget)
-	return &ContextPack{Summary: summaryContent, Turns: turns}, nil
+
+	profile := userPack.Profile
+	cross := userPack.CrossSummary
+	if !m.userProfileOn {
+		profile = ""
+	}
+	if !m.crossSessionOn {
+		cross = ""
+	}
+	profile, cross = FitUserMemoryToTokenBudget(profile, cross, m.userTokenBudget)
+
+	return &ContextPack{
+		Summary:             summaryContent,
+		Turns:               turns,
+		Profile:             profile,
+		CrossSessionSummary: cross,
+	}, nil
 }

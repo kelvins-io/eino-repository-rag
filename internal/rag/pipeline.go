@@ -507,7 +507,11 @@ func (p *Pipeline) QueryStream(ctx context.Context, req QueryRequest, onEvent St
 		return err
 	}
 
-	history, err := p.mem.BuildContextForPrompt(ctx, req.SessionID)
+	history, err := p.mem.BuildContextForPrompt(ctx, req.SessionID, memory.MemoryScope{
+		TenantID:        req.TenantID,
+		UserID:          req.UserID,
+		KnowledgeBaseID: req.KnowledgeBaseID,
+	})
 	if err != nil {
 		return fmt.Errorf("load memory: %w", err)
 	}
@@ -842,11 +846,24 @@ func (p *Pipeline) buildMessages(
 		{
 			Role: schema.System,
 			Content: `你是企业知识库助手。请仅依据提供的「知识库上下文」与「历史对话」回答用户问题。
+用户画像与跨会话摘要仅作背景参考，仍以本会话内容与知识库上下文为准；勿编造未出现的信息。
 若上下文不足以回答，请明确说明「根据现有知识库无法确定」，不要编造。
 回答使用简洁中文。引用时只能使用上下文中已有的片段编号，格式为 [1]、[2]……；禁止引用不存在的编号，禁止编造来源。`,
 		},
 	}
 
+	if history != nil && history.Profile != "" {
+		messages = append(messages, &schema.Message{
+			Role:    schema.System,
+			Content: "用户画像:\n" + history.Profile,
+		})
+	}
+	if history != nil && history.CrossSessionSummary != "" {
+		messages = append(messages, &schema.Message{
+			Role:    schema.System,
+			Content: "跨会话摘要:\n" + history.CrossSessionSummary,
+		})
+	}
 	if history != nil && history.Summary != "" {
 		messages = append(messages, &schema.Message{
 			Role:    schema.System,

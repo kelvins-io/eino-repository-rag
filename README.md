@@ -40,6 +40,7 @@
   - 短期记忆：Redis List（会话级，带 TTL）
   - 长期记忆：PostgreSQL `messages` / `conversations`（问答原文双写；每轮同时写入短期与长期）
   - 历史压缩：超出条数/token 预算时对「上次摘要之后」的活跃对话做 LLM 滚动摘要；摘要双写 Redis `memory:summary:{session_id}` 与 `conversations.summary`（含 `summarized_at`）；读取优先 Redis，缺失回退 PG 并回填；再按 token 预算裁剪后注入 prompt
+  - 用户级记忆：跨会话摘要按**租户 + 用户 + 知识库**（Redis `memory:user_cross:…` / `user_memories`）；长期画像按**租户 + 用户**跨知识库共用（Redis `memory:user_profile:…` / `user_profiles`）。会话摘要落盘后合并跨会话层，并按阈值提炼画像；注入顺序为画像 → 跨会话摘要 → 本会话摘要 → 最近原文（`anonymous` 跳过）
 
 ## 架构
 
@@ -638,8 +639,8 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 | `server` | 监听地址（默认 `:8090`）、Gin mode |
 | `log` | zap：level / encoding（console \| json）；`rotate_daily` / `max_age_days` 按日轮转与归档保留 |
 | `jwt` | HS256 密钥、有效期、issuer（生产用 `JWT_SECRET`） |
-| `postgres` | 文档导入记录、长期消息与会话摘要（`conversations.summary` / `summarized_at`；`connect_timeout_seconds`） |
-| `redis` | 短期记忆、滚动摘要缓存、索引队列；`provider=redis` 时兼作向量索引 |
+| `postgres` | 文档导入记录、长期消息、会话摘要与用户记忆（`conversations.summary` / `user_memories` / `user_profiles`；`connect_timeout_seconds`） |
+| `redis` | 短期记忆、会话/用户摘要缓存、索引队列；`provider=redis` 时兼作向量索引 |
 | `vector_index` | 向量后端：`redis` / `milvus_lite` |
 | `milvus` | `provider=milvus_lite` 时的连接与集合配置（含 `connect_timeout_seconds` / `init_timeout_seconds`） |
 | `chat` | OpenAI 兼容对话大模型（默认硅基流动 `deepseek-ai/DeepSeek-V4-Flash`，`timeout_seconds`） |
@@ -648,7 +649,7 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 | `rerank` | Cross-Encoder 重排 |
 | `asr` | 语音输入转写（SiliconFlow SenseVoice / OpenAI 兼容 transcriptions） |
 | `tts` | 问答结果朗读（SiliconFlow CosyVoice / OpenAI 兼容 speech） |
-| `memory` | 短期 TTL/窗口、长期窗口、摘要开关与触发条数、`keep_recent_messages`、token 预算、摘要超时 |
+| `memory` | 短期 TTL/窗口、长期窗口、会话摘要开关与触发、`keep_recent_messages`、token 预算；用户记忆开关、TTL、注入预算、`profile_update_every_n_merges` |
 | `agent` | ReAct Agent（enabled / max_steps / tool_top_k） |
 | `sync` | 链接增量同步（Cron 间隔 / 批次 / Webhook 密钥 / 在途 TTL） |
 | `mcp` | MCP HTTP 开关（`enabled`，缺省 true；stdio 见 `cmd/mcp`） |
@@ -702,7 +703,7 @@ internal/
   handler/           # HTTP Handler
   logger/            # zap + Gin 中间件
   mcp/               # MCP 工具与 Streamable HTTP / stdio
-  memory/            # 短期(Redis) + 长期(PG) + 滚动摘要双写
+  memory/            # 短期(Redis) + 长期(PG) + 会话/用户级滚动摘要与画像
   model/             # PostgreSQL 模型
   ocr/               # 外部 Vision OCR 客户端（DeepSeek-OCR）
   rag/               # Eino RAG 流水线、解析、索引队列
