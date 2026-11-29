@@ -305,6 +305,7 @@ make docker-up
 
 - API: http://localhost:8090
 - Web: http://localhost:5173 (nginx static files; `/api` and `/health` proxied to `app`)
+- Document OSS (`docs-minio`): API `localhost:19000`, console `localhost:19001` (separate from Milvus MinIO)
 
 Milvus mode:
 
@@ -312,7 +313,7 @@ Milvus mode:
 VECTOR_INDEX_PROVIDER=milvus_lite docker compose --profile app --profile milvus up -d --build
 ```
 
-The backend image uses `configs/config.docker.yaml` (hostnames `postgres`/`redis`, JSON logs, `upload_dir=/app/storage/uploads`). Listens on `:8090` with CORS enabled.
+The backend image uses `configs/config.docker.yaml` (hostnames `postgres`/`redis`, JSON logs). Docker defaults to `rag.storage.provider=oss` writing to the `docs-minio` bucket `eino-rag-docs`; set `STORAGE_PROVIDER=local` to use the local volume. Local `configs/config.yaml` still defaults to `local` (`upload_dir=./storage/uploads`). Listens on `:8090` with CORS enabled.
 
 ### 5. Auth (tenant + JWT)
 
@@ -699,11 +700,12 @@ internal/
   repository/        # Data access
   server/            # Routes (incl. CORS)
   service/           # Business logic
+  storage/           # Document blob store (local / S3-compatible OSS)
 web/                 # Vue 3 + Element Plus UI
 mobile/              # Flutter mobile app (iOS / Android)
-storage/uploads/     # Uploaded files
+storage/uploads/     # Local-mode upload directory
 examples/            # Sample KB docs and golden.jsonl
-docker-compose.yml   # Postgres / Redis / Milvus / app / web
+docker-compose.yml   # Postgres / Redis / docs-minio / Milvus / app / web
 ```
 
 ## Stack

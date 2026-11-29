@@ -305,6 +305,7 @@ make docker-up
 
 - API：http://localhost:8090
 - Web：http://localhost:5173（nginx 静态资源；`/api`、`/health` 反代到 `app`）
+- 文档 OSS（`docs-minio`）：API `localhost:19000`，控制台 `localhost:19001`（与 Milvus 的 MinIO 无关）
 
 Milvus 模式：
 
@@ -312,7 +313,7 @@ Milvus 模式：
 VECTOR_INDEX_PROVIDER=milvus_lite docker compose --profile app --profile milvus up -d --build
 ```
 
-后端镜像使用 `configs/config.docker.yaml`（服务名 `postgres`/`redis`，JSON 日志，`upload_dir=/app/storage/uploads`）。默认监听 `:8090`，已启用 CORS。
+后端镜像使用 `configs/config.docker.yaml`（服务名 `postgres`/`redis`，JSON 日志）。Docker 默认 `rag.storage.provider=oss`，对象写入 `docs-minio` 桶 `eino-rag-docs`；可用 `STORAGE_PROVIDER=local` 回退本地卷。本机 `configs/config.yaml` 默认仍为 `local`（`upload_dir=./storage/uploads`）。默认监听 `:8090`，已启用 CORS。
 
 ### 5. 认证（租户 + JWT）
 
@@ -710,11 +711,12 @@ internal/
   repository/        # 数据访问
   server/            # 路由（含 CORS）
   service/           # 业务编排
+  storage/           # 文档原始文件存储（local / S3 兼容 OSS）
 web/                 # Vue 3 + Element Plus 前端
 mobile/              # Flutter 手机端（iOS / Android）
-storage/uploads/     # 上传文件落盘
+storage/uploads/     # local 模式下上传文件落盘
 examples/            # 示例知识库文档与 golden.jsonl
-docker-compose.yml   # Postgres / Redis / Milvus / app / web
+docker-compose.yml   # Postgres / Redis / docs-minio / Milvus / app / web
 ```
 
 ## 技术栈

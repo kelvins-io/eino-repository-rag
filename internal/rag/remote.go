@@ -2,14 +2,13 @@ package rag
 
 import (
 	"context"
-	"os"
 	"strings"
 
 	"github.com/kelvins-io/eino-repository-rag/internal/logger"
 	dbmodel "github.com/kelvins-io/eino-repository-rag/internal/model"
 )
 
-// RemoteMaterializer 在索引开始前把在线文档下载到本地上传目录。
+// RemoteMaterializer 在索引开始前把在线文档下载到上传存储（本地或 OSS）。
 type RemoteMaterializer interface {
 	MaterializeRemoteDocument(ctx context.Context, doc *dbmodel.Document) error
 }
@@ -30,12 +29,12 @@ func (p *Pipeline) MaxUploadFileSizeBytes() int64 {
 	return p.cfg.RAG.MaxUploadFileSizeBytes()
 }
 
-// ensureLocalDocument 在本地文件缺失且来源是 http(s) 时尝试下载。下载器自行判断扩展名。
+// ensureLocalDocument 在上传源缺失且来源是 http(s) 时尝试下载。下载器自行判断扩展名。
 func (p *Pipeline) ensureLocalDocument(ctx context.Context, doc *dbmodel.Document) (*dbmodel.Document, error) {
 	if p == nil || doc == nil {
 		return doc, nil
 	}
-	if localUploadReady(doc.FilePath) {
+	if p.UploadExists(ctx, doc.FilePath) {
 		return doc, nil
 	}
 	if p.remote == nil || !isHTTPDocumentSource(doc.Source) {
@@ -49,15 +48,6 @@ func (p *Pipeline) ensureLocalDocument(ctx context.Context, doc *dbmodel.Documen
 		return doc, nil
 	}
 	return p.docRepo.GetByID(doc.ID)
-}
-
-func localUploadReady(path string) bool {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return false
-	}
-	st, err := os.Stat(path)
-	return err == nil && !st.IsDir()
 }
 
 func isHTTPDocumentSource(src string) bool {

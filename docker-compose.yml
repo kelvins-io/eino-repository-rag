@@ -99,6 +99,27 @@ services:
       timeout: 10s
       retries: 10
 
+  # 文档 OSS（S3 兼容）；与 Milvus 的 minio 分离。docker compose --profile app up -d
+  docs-minio:
+    profiles: ["app"]
+    image: cgr.dev/chainguard/minio:latest
+    container_name: eino-rag-docs-minio
+    user: "0:0"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: ["server", "/minio_data", "--console-address", ":9001"]
+    ports:
+      - "19000:9000"
+      - "19001:9001"
+    volumes:
+      - docsminiodata:/minio_data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # 应用服务：docker compose --profile app up -d --build
   app:
     profiles: ["app"]
@@ -121,6 +142,15 @@ services:
       # 默认 redis 向量库；Milvus：VECTOR_INDEX_PROVIDER=milvus_lite + --profile milvus
       VECTOR_INDEX_PROVIDER: ${VECTOR_INDEX_PROVIDER:-redis}
       MILVUS_ADDRESS: ${MILVUS_ADDRESS:-milvus:19530}
+      # 文档存储默认 OSS（docs-minio）；可设 STORAGE_PROVIDER=local 回退本地卷
+      # endpoint 必须写死容器内网地址：勿用 ${OSS_ENDPOINT}，否则宿主机 .env 的 localhost:19000 会进容器导致连不上
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-oss}
+      OSS_ENDPOINT: docs-minio:9000
+      OSS_ACCESS_KEY: ${OSS_ACCESS_KEY:-minioadmin}
+      OSS_SECRET_KEY: ${OSS_SECRET_KEY:-minioadmin}
+      OSS_BUCKET: ${OSS_BUCKET:-eino-rag-docs}
+      OSS_USE_SSL: "false"
+      OSS_FORCE_PATH_STYLE: "true"
     ports:
       - "8090:8090"
     volumes:
@@ -129,6 +159,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      docs-minio:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
@@ -160,4 +192,5 @@ volumes:
   etcddata:
   miniodata:
   milvusdata:
+  docsminiodata:
   uploads:

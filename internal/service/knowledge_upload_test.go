@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/kelvins-io/eino-repository-rag/internal/model"
+	"github.com/kelvins-io/eino-repository-rag/internal/rag"
+	"github.com/kelvins-io/eino-repository-rag/internal/storage"
 )
 
 func TestNormalizeImportSources(t *testing.T) {
@@ -59,31 +61,37 @@ func TestNormalizeImportTitles(t *testing.T) {
 }
 
 func TestSourceUploadExists(t *testing.T) {
-	if sourceUploadExists("") || sourceUploadExists("   ") {
+	root := t.TempDir()
+	blobs, err := storage.NewLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &KnowledgeService{rag: rag.NewPipelineWithBlobStore(blobs)}
+
+	if svc.uploadExists("") || svc.uploadExists("   ") {
 		t.Fatal("empty path should be missing")
 	}
-	dir := t.TempDir()
-	if sourceUploadExists(dir) {
+	if svc.uploadExists(root) {
 		t.Fatal("directory should not count as upload file")
 	}
-	file := filepath.Join(dir, "a.md")
-	if sourceUploadExists(file) {
+	file := filepath.Join(root, "a.md")
+	if svc.uploadExists(file) {
 		t.Fatal("missing file")
 	}
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !sourceUploadExists(file) {
+	if !svc.uploadExists(file) {
 		t.Fatal("expected existing file")
 	}
 
 	docs := []*model.Document{
 		{FilePath: file},
-		{FilePath: filepath.Join(dir, "missing.md")},
+		{FilePath: filepath.Join(root, "missing.md")},
 		{FilePath: ""},
 		nil,
 	}
-	attachSourceAvailable(docs)
+	svc.attachSourceAvailable(docs)
 	if !docs[0].SourceAvailable {
 		t.Fatal("existing file should be available")
 	}

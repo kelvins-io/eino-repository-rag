@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,6 +26,7 @@ import (
 	dbmodel "github.com/kelvins-io/eino-repository-rag/internal/model"
 	"github.com/kelvins-io/eino-repository-rag/internal/rag/parser"
 	"github.com/kelvins-io/eino-repository-rag/internal/repository"
+	"github.com/kelvins-io/eino-repository-rag/internal/storage"
 )
 
 // Pipeline 基于 Eino 的企业知识库 RAG 流水线
@@ -37,6 +37,7 @@ type Pipeline struct {
 	toolChat   einomodel.ToolCallingChatModel // Agent 用；OpenAI 兼容 ChatModel 实现此接口
 	splitter   document.Transformer
 	store      VectorStore
+	blobs      storage.Store
 	bm25       *redisBM25
 	reranker   Reranker
 	expander   QueryExpander
@@ -110,6 +111,11 @@ func NewPipeline(
 		return nil, fmt.Errorf("init vector store: %w", err)
 	}
 
+	blobs, err := storage.New(cfg.RAG)
+	if err != nil {
+		return nil, fmt.Errorf("init document storage: %w", err)
+	}
+
 	var bm25 *redisBM25
 	if cfg.RAG.HybridEnabled {
 		bm25, err = newRedisBM25(ctx, cfg, rdb)
@@ -140,8 +146,8 @@ func NewPipeline(
 		hyde = newLLMHyDE(chat, cfg.RAG.HyDETimeoutSeconds)
 	}
 
-	logger.S().Infof("[rag] vector_index.provider=%s hybrid=%v rerank=%v query_expand=%v(n=%d) decompose=%v(n=%d) routing=%v hyde=%v mmr=%v neighbor=%v(window=%d) multi_vector=%v recency=%v structure_split=%v citation_validate=%v agent=%v ocr=%v model=%s chat_timeout=%s embed_timeout=%s rerank_timeout=%ds ocr_timeout=%ds expand_timeout=%ds summary_timeout=%ds embed_batch=%d embed_retries=%d embed_concurrency=%d",
-		cfg.VectorIndex.Provider, cfg.RAG.HybridEnabled, cfg.Rerank.Enabled,
+	logger.S().Infof("[rag] vector_index.provider=%s doc_storage=%s hybrid=%v rerank=%v query_expand=%v(n=%d) decompose=%v(n=%d) routing=%v hyde=%v mmr=%v neighbor=%v(window=%d) multi_vector=%v recency=%v structure_split=%v citation_validate=%v agent=%v ocr=%v model=%s chat_timeout=%s embed_timeout=%s rerank_timeout=%ds ocr_timeout=%ds expand_timeout=%ds summary_timeout=%ds embed_batch=%d embed_retries=%d embed_concurrency=%d",
+		cfg.VectorIndex.Provider, blobs.Provider(), cfg.RAG.HybridEnabled, cfg.Rerank.Enabled,
 		cfg.RAG.QueryExpandEnabled, cfg.RAG.QueryExpandN,
 		cfg.RAG.QueryDecomposeEnabled, cfg.RAG.QueryDecomposeN, cfg.RAG.QueryRoutingEnabled,
 		cfg.RAG.HyDEEnabled, cfg.RAG.MMREnabled, cfg.RAG.NeighborExpandEnabled, cfg.RAG.NeighborWindow,
@@ -167,6 +173,7 @@ func NewPipeline(
 		toolChat:   chat, // openai.ChatModel 实现 ToolCallingChatModel
 		splitter:   splitter,
 		store:      store,
+		blobs:      blobs,
 		bm25:       bm25,
 		reranker:   reranker,
 		expander:   expander,
@@ -178,6 +185,11 @@ func NewPipeline(
 	}
 	p.indexQueue = NewIndexQueue(cfg, rdb, p, docRepo)
 	return p, nil
+}
+
+// NewPipelineWithBlobStore 仅用于单元测试：注入文档存储后端。
+func NewPipelineWithBlobStore(blobs storage.Store) *Pipeline {
+	return &Pipeline{blobs: blobs}
 }
 
 // ListDocumentChunks 返回文档已索引的全部分块，按标号升序。
@@ -195,7 +207,7 @@ func (p *Pipeline) ListDocumentChunks(ctx context.Context, docID uint) ([]Indexe
 	return list, nil
 }
 
-// IndexDocument 对已落库文档进行切分、向量化并写入向量索引；成功后删除本地上传文件。
+// IndexDocument 对已落库文档进行切分、向量化并写入向量索引；成功后删除上传文件（本地或 OSS）。
 func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 	doc, err := p.docRepo.GetByID(docID)
 	if err != nil {
@@ -214,7 +226,14 @@ func (p *Pipeline) IndexDocument(ctx context.Context, docID uint) error {
 	}
 	_ = p.docRepo.UpdateStatus(docID, dbmodel.DocumentStatusIndexing, 0, "")
 
-	parsed, err := parser.ExtractFile(doc.FilePath, doc.ContentType,
+	localPath, cleanup, err := p.materializeUpload(ctx, doc.FilePath)
+	if err != nil {
+		p.failDocument(ctx, docID, err.Error())
+		return fmt.Errorf("materialize upload: %w", err)
+	}
+	defer cleanup()
+
+	parsed, err := parser.ExtractFile(localPath, doc.ContentType,
 		parser.WithContext(ctx),
 		parser.WithOCR(ocrFromConfig(p.cfg.RAG.OCR)),
 	)
@@ -325,7 +344,7 @@ func (p *Pipeline) failDocument(ctx context.Context, docID uint, errMsg string) 
 	_ = p.docRepo.UpdateStatus(docID, dbmodel.DocumentStatusFailed, 0, errMsg)
 }
 
-// DeleteDocument 级联删除：向量索引 → 本地文件 → 数据库记录
+// DeleteDocument 级联删除：向量索引 → 上传文件（本地/OSS）→ 数据库记录
 func (p *Pipeline) DeleteDocument(ctx context.Context, docID uint) error {
 	doc, err := p.docRepo.GetByID(docID)
 	if err != nil {
@@ -346,8 +365,8 @@ func (p *Pipeline) DeleteDocument(ctx context.Context, docID uint) error {
 	}
 
 	if path := strings.TrimSpace(doc.FilePath); path != "" {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("delete local file %s: %w", path, err)
+		if err := p.DeleteUpload(ctx, path); err != nil {
+			return fmt.Errorf("delete upload %s: %w", path, err)
 		}
 	}
 
@@ -941,81 +960,54 @@ func (p *Pipeline) generateStream(
 	return full.String(), nil
 }
 
-// SaveUpload 将上传文件持久化到本地：{upload_dir}/{TenantID}/{KnowledgeBaseID}/{纳秒时间戳}_{原始文件名}
+// SaveUpload 将上传文件持久化：local → {upload_dir}/…；oss → object key {tenant}/{kb}/{nano}_{name}
 func (p *Pipeline) SaveUpload(tenantID, knowledgeBaseID uint, fileName string, data []byte) (string, error) {
-	dir := filepath.Join(p.cfg.RAG.UploadDir, fmt.Sprintf("%d", tenantID), fmt.Sprintf("%d", knowledgeBaseID))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
+	if p == nil || p.blobs == nil {
+		return "", fmt.Errorf("document storage is not configured")
 	}
 	safeName := fmt.Sprintf("%d_%s", time.Now().UnixNano(), filepath.Base(fileName))
-	path := filepath.Join(dir, safeName)
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return "", err
-	}
-	return path, nil
+	key := storage.ObjectKey(tenantID, knowledgeBaseID, safeName)
+	return p.blobs.Put(context.Background(), key, data, "")
 }
 
-// removeIndexedUpload 索引构建成功后删除本地上传文件，并尽量清掉空的租户/知识库目录。
+// UploadExists 判断上传源（本地路径或 OSS key）是否仍可读取。
+func (p *Pipeline) UploadExists(ctx context.Context, ref string) bool {
+	if p == nil || p.blobs == nil {
+		return false
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false
+	}
+	ok, err := p.blobs.Exists(ctx, ref)
+	return err == nil && ok
+}
+
+// DeleteUpload 删除上传源文件/对象。
+func (p *Pipeline) DeleteUpload(ctx context.Context, ref string) error {
+	if p == nil || p.blobs == nil {
+		return nil
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
+	return p.blobs.Delete(ctx, ref)
+}
+
+func (p *Pipeline) materializeUpload(ctx context.Context, ref string) (string, func(), error) {
+	if p == nil || p.blobs == nil {
+		return "", func() {}, fmt.Errorf("document storage is not configured")
+	}
+	return p.blobs.Materialize(ctx, ref)
+}
+
+// removeIndexedUpload 索引构建成功后删除上传文件（本地或 OSS）。
 func (p *Pipeline) removeIndexedUpload(filePath string) error {
-	if p == nil || p.cfg == nil {
+	if p == nil {
 		return nil
 	}
-	return removeIndexedUpload(p.cfg.RAG.UploadDir, filePath)
-}
-
-func removeIndexedUpload(uploadDir, filePath string) error {
-	uploadDir = strings.TrimSpace(uploadDir)
-	filePath = strings.TrimSpace(filePath)
-	if uploadDir == "" || filePath == "" {
-		return nil
-	}
-	absFile, absDir, ok := pathWithinDir(filePath, uploadDir)
-	if !ok {
-		return fmt.Errorf("refusing to delete %s: outside upload_dir", filePath)
-	}
-	if err := os.Remove(absFile); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	pruneEmptyParents(absFile, absDir)
-	return nil
-}
-
-func pathWithinDir(file, dir string) (absFile, absDir string, ok bool) {
-	var err error
-	absFile, err = filepath.Abs(file)
-	if err != nil {
-		return "", "", false
-	}
-	absDir, err = filepath.Abs(dir)
-	if err != nil {
-		return "", "", false
-	}
-	rel, err := filepath.Rel(absDir, absFile)
-	if err != nil {
-		return "", "", false
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", "", false
-	}
-	return absFile, absDir, true
-}
-
-func pruneEmptyParents(filePath, uploadDirAbs string) {
-	dir := filepath.Dir(filePath)
-	prefix := strings.TrimRight(uploadDirAbs, string(os.PathSeparator)) + string(os.PathSeparator)
-	for {
-		abs, err := filepath.Abs(dir)
-		if err != nil || abs == uploadDirAbs {
-			return
-		}
-		if !strings.HasPrefix(abs, prefix) {
-			return
-		}
-		if err := os.Remove(abs); err != nil {
-			return
-		}
-		dir = filepath.Dir(abs)
-	}
+	return p.DeleteUpload(context.Background(), filePath)
 }
 
 // attachDocumentSources 按 doc_id 从文档表回填来源链接；向量元数据缺失时仍可展示。

@@ -87,6 +87,15 @@ rag:
   bm25_index_name: "kb_bm25_index"
   bm25_key_prefix: "kb:bm25:"
   upload_dir: "./storage/uploads"
+  # 文档原始文件存储：local（默认）| oss（S3 兼容，如 MinIO / 阿里云 OSS）
+  storage:
+    provider: "oss"
+    endpoint: "localhost:19000"
+    access_key: "minioadmin"
+    secret_key: "minioadmin"
+    bucket: "eino-rag-docs"
+    use_ssl: false
+    force_path_style: true
   # 单文件大小上限（MB）；单次导入最多文件数（nginx client_max_body_size 需 ≥ 二者乘积）
   max_upload_file_size_mb: 50
   max_upload_files: 5

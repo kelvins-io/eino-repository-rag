@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -771,7 +770,7 @@ func (s *KnowledgeService) ListDocuments(filter repository.DocumentListFilter, p
 		ptrs[i] = &list[i]
 	}
 	s.fillDocUsernames(ptrs)
-	attachSourceAvailable(ptrs)
+	s.attachSourceAvailable(ptrs)
 	s.attachStoredRecalls(list)
 	return list, total, nil
 }
@@ -786,7 +785,7 @@ func (s *KnowledgeService) GetDocument(id uint, userID string, tenantID uint) (*
 		return nil, err
 	}
 	s.fillDocUsernames([]*model.Document{doc})
-	attachSourceAvailable([]*model.Document{doc})
+	s.attachSourceAvailable([]*model.Document{doc})
 	s.attachStoredDoc(doc)
 	return doc, nil
 }
@@ -987,7 +986,7 @@ func (s *KnowledgeService) ReindexDocuments(ids []uint, userID string, tenantID 
 			result.Skipped++
 			continue
 		}
-		if !sourceUploadExists(doc.FilePath) {
+		if !s.uploadExists(doc.FilePath) {
 			if _, linkErr := parseDocumentLink(doc.Source); linkErr != nil {
 				result.Items = append(result.Items, ReindexItemResult{
 					ID:       id,
@@ -1190,22 +1189,20 @@ func (s *KnowledgeService) ListSessions(userID string, tenantID, knowledgeBaseID
 	return s.mem.ListSessions(actor.TenantID, actor.UserID, knowledgeBaseID, directoryID)
 }
 
-func attachSourceAvailable(docs []*model.Document) {
+func (s *KnowledgeService) attachSourceAvailable(docs []*model.Document) {
 	for _, doc := range docs {
 		if doc == nil {
 			continue
 		}
-		doc.SourceAvailable = sourceUploadExists(doc.FilePath)
+		doc.SourceAvailable = s.uploadExists(doc.FilePath)
 	}
 }
 
-func sourceUploadExists(path string) bool {
-	path = strings.TrimSpace(path)
-	if path == "" {
+func (s *KnowledgeService) uploadExists(path string) bool {
+	if s == nil || s.rag == nil {
 		return false
 	}
-	st, err := os.Stat(path)
-	return err == nil && !st.IsDir()
+	return s.rag.UploadExists(context.Background(), path)
 }
 
 func guessContentType(name string) string {

@@ -49,10 +49,6 @@ func main() {
 		fatalf("init logger failed: %v", err)
 	}
 
-	if err := os.MkdirAll(cfg.RAG.UploadDir, 0o755); err != nil {
-		logger.L().Fatal("create upload dir failed", zap.Error(err))
-	}
-
 	db, err := repository.NewPostgres(cfg.Postgres)
 	if err != nil {
 		logger.L().Fatal("connect postgres failed", zap.Error(err))

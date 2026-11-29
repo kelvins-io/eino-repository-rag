@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -213,7 +212,7 @@ func (s *KnowledgeService) fetchAndStoreRemote(ctx context.Context, doc *model.D
 	if s == nil || doc == nil || doc.ID == 0 {
 		return false, fmt.Errorf("document is required")
 	}
-	if !conditional && sourceUploadExists(doc.FilePath) {
+	if !conditional && s.uploadExists(doc.FilePath) {
 		return false, nil
 	}
 	maxBytes, err := s.remoteFetchLimit(doc.TenantID)
@@ -298,12 +297,12 @@ func (s *KnowledgeService) fetchAndStoreRemote(ctx context.Context, doc *model.D
 	contentType := guessContentType(fileName)
 	if conditional {
 		if err := s.docRepo.UpdateFetchedFileWithSync(doc.ID, fileName, saved, contentMD5, contentType, int64(len(data)), etag, lastMod, true); err != nil {
-			_ = removeLocalFile(saved)
+			_ = s.deleteUpload(saved)
 			return false, fmt.Errorf("update fetched document: %w", err)
 		}
 	} else {
 		if err := s.docRepo.UpdateFetchedFile(doc.ID, fileName, saved, contentMD5, contentType, int64(len(data))); err != nil {
-			_ = removeLocalFile(saved)
+			_ = s.deleteUpload(saved)
 			return false, fmt.Errorf("update fetched document: %w", err)
 		}
 		if etag != "" || lastMod != "" {
@@ -547,13 +546,9 @@ func downloadRemoteDocument(ctx context.Context, rawURL string, maxBytes int64, 
 	return &remoteFetchResult{Data: data, ETag: etag, LastModified: lastMod}, nil
 }
 
-func removeLocalFile(path string) error {
-	if strings.TrimSpace(path) == "" {
+func (s *KnowledgeService) deleteUpload(path string) error {
+	if s == nil || s.rag == nil {
 		return nil
 	}
-	err := os.Remove(path)
-	if err != nil && os.IsNotExist(err) {
-		return nil
-	}
-	return err
+	return s.rag.DeleteUpload(context.Background(), path)
 }

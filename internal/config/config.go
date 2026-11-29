@@ -225,11 +225,27 @@ type EmbeddingConfig struct {
 	MaxConcurrency int `yaml:"max_concurrency"`
 }
 
+// StorageConfig 文档原始文件存储（local 目录或 S3 兼容 OSS）。
+type StorageConfig struct {
+	// Provider: local | oss（亦接受 s3 / minio）
+	Provider  string `yaml:"provider"`
+	Endpoint  string `yaml:"endpoint"`
+	AccessKey string `yaml:"access_key"`
+	SecretKey string `yaml:"secret_key"`
+	Bucket    string `yaml:"bucket"`
+	Region    string `yaml:"region"`
+	UseSSL    bool   `yaml:"use_ssl"`
+	// ForcePathStyle MinIO 等需 path-style；保留字段便于配置显式声明
+	ForcePathStyle bool `yaml:"force_path_style"`
+}
+
 type RAGConfig struct {
 	ChunkSize   int    `yaml:"chunk_size"`
 	OverlapSize int    `yaml:"overlap_size"`
 	TopK        int    `yaml:"top_k"`
 	UploadDir   string `yaml:"upload_dir"`
+	// Storage 文档落盘后端；provider 为空时默认 local
+	Storage StorageConfig `yaml:"storage"`
 	// MaxUploadFileSizeMB 单个上传文件大小上限（MB）；0 表示默认 50
 	MaxUploadFileSizeMB int `yaml:"max_upload_file_size_mb"`
 	// MaxUploadFiles 单次导入最多文件数；0 表示默认 20
@@ -590,6 +606,40 @@ func (c *Config) applyEnv() {
 	applyPositiveIntEnv(&c.Milvus.InitTimeoutSeconds, "MILVUS_INIT_TIMEOUT_SECONDS")
 	applyPositiveIntEnv(&c.RAG.MaxUploadFileSizeMB, "MAX_UPLOAD_FILE_SIZE_MB")
 	applyPositiveIntEnv(&c.RAG.MaxUploadFiles, "MAX_UPLOAD_FILES")
+	if v := os.Getenv("STORAGE_PROVIDER"); v != "" {
+		c.RAG.Storage.Provider = v
+	}
+	if v := os.Getenv("OSS_ENDPOINT"); v != "" {
+		c.RAG.Storage.Endpoint = v
+	}
+	if v := os.Getenv("OSS_ACCESS_KEY"); v != "" {
+		c.RAG.Storage.AccessKey = v
+	}
+	if v := os.Getenv("OSS_SECRET_KEY"); v != "" {
+		c.RAG.Storage.SecretKey = v
+	}
+	if v := os.Getenv("OSS_BUCKET"); v != "" {
+		c.RAG.Storage.Bucket = v
+	}
+	if v := os.Getenv("OSS_REGION"); v != "" {
+		c.RAG.Storage.Region = v
+	}
+	if v := strings.TrimSpace(os.Getenv("OSS_USE_SSL")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			c.RAG.Storage.UseSSL = true
+		case "0", "false", "no", "off":
+			c.RAG.Storage.UseSSL = false
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("OSS_FORCE_PATH_STYLE")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			c.RAG.Storage.ForcePathStyle = true
+		case "0", "false", "no", "off":
+			c.RAG.Storage.ForcePathStyle = false
+		}
+	}
 }
 
 func applyPositiveIntEnv(dst *int, key string) {
@@ -730,6 +780,9 @@ func (c *Config) setDefaults() {
 	}
 	if c.RAG.UploadDir == "" {
 		c.RAG.UploadDir = "./storage/uploads"
+	}
+	if strings.TrimSpace(c.RAG.Storage.Provider) == "" {
+		c.RAG.Storage.Provider = "local"
 	}
 	if c.RAG.MaxUploadFileSizeMB <= 0 {
 		c.RAG.MaxUploadFileSizeMB = 50

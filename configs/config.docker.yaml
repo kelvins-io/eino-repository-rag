@@ -79,6 +79,15 @@ rag:
   bm25_index_name: "kb_bm25_index"
   bm25_key_prefix: "kb:bm25:"
   upload_dir: "/app/storage/uploads"
+  # Docker 默认走独立 docs-minio（与 Milvus 的 minio 无关）；可用 STORAGE_PROVIDER / OSS_* 覆盖
+  storage:
+    provider: "oss"
+    endpoint: "docs-minio:9000"
+    access_key: "minioadmin"
+    secret_key: "minioadmin"
+    bucket: "eino-rag-docs"
+    use_ssl: false
+    force_path_style: true
   max_upload_file_size_mb: 50
   max_upload_files: 20
   index_workers: 5
