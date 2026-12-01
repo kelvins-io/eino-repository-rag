@@ -66,6 +66,9 @@ func main() {
 	if err := authSvc.EnsureTenantAdmin(defTenant); err != nil {
 		logger.L().Fatal("ensure default tenant admin failed", zap.Error(err))
 	}
+	if err := authSvc.EnsureGuestLogin(); err != nil {
+		logger.L().Fatal("ensure guest login failed", zap.Error(err))
+	}
 
 	rdb := config.RedisClient(cfg.Redis)
 	pingCtx, pingCancel := context.WithTimeout(context.Background(), cfg.Redis.PingTimeout())

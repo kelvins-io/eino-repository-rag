@@ -21,12 +21,110 @@ const (
 	tenantAdminUsername = "admin"
 	adminPasswordLen    = 16
 	passwordAlphabet    = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+	// 登录页预填的访客账号。密码至少 6 位，与注册校验一致。
+	guestTenantCode = "guest"
+	guestTenantName = "访客"
+	guestUsername   = "guest"
+	guestPassword   = "guest123"
+	guestDisplay    = "访客"
 )
 
 // IsPlatformAdmin 是否为 default 租户下的 admin（唯一可创建租户的账号）。
 func IsPlatformAdmin(tenantCode, username string) bool {
 	return strings.TrimSpace(tenantCode) == defaultTenantCode &&
 		strings.TrimSpace(username) == tenantAdminUsername
+}
+
+// EnsureGuestLogin 确保租户 guest 下存在可登录的 guest / guest123。
+// 账号已存在但密码不同或被禁止登录时，重置为该默认值，保证登录页预填可以直接成功。
+func (s *AuthService) EnsureGuestLogin() error {
+	tenant, err := s.ensureGuestTenant()
+	if err != nil {
+		return err
+	}
+	return s.ensureGuestUser(tenant)
+}
+
+func (s *AuthService) ensureGuestTenant() (*model.Tenant, error) {
+	t, err := s.tenants.GetByCode(guestTenantCode)
+	if err == nil {
+		return t, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	t = &model.Tenant{
+		Code:           guestTenantCode,
+		Name:           guestTenantName,
+		MaxFiles:       model.DefaultTenantMaxFiles,
+		MaxFileSizeMB:  model.DefaultTenantMaxFileSizeMB,
+		MaxSessions:    model.DefaultTenantMaxSessions,
+		MaxTurns:       model.DefaultTenantMaxTurns,
+		MaxVoiceInputs: model.DefaultTenantMaxVoiceInputs,
+		MaxTTS:         model.DefaultTenantMaxTTS,
+	}
+	if err := s.tenants.Create(t); err != nil {
+		if existing, getErr := s.tenants.GetByCode(guestTenantCode); getErr == nil {
+			return existing, nil
+		}
+		return nil, err
+	}
+	return t, nil
+}
+
+func (s *AuthService) ensureGuestUser(tenant *model.Tenant) error {
+	existing, err := s.users.GetByTenantUsername(tenant.ID, guestUsername)
+	if err == nil {
+		if existing.LoginEnabled && bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(guestPassword)) == nil {
+			return nil
+		}
+		hash, err := guestPasswordHash()
+		if err != nil {
+			return err
+		}
+		if err := s.users.SetPasswordAndLogin(tenant.ID, guestUsername, hash, true); err != nil {
+			return err
+		}
+		logger.L().Info("访客账号已重置为默认密码",
+			zap.String("tenant_code", guestTenantCode),
+			zap.String("username", guestUsername),
+		)
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	hash, err := guestPasswordHash()
+	if err != nil {
+		return err
+	}
+	user := &model.User{
+		TenantID:     tenant.ID,
+		Username:     guestUsername,
+		PasswordHash: hash,
+		DisplayName:  guestDisplay,
+		LoginEnabled: true,
+	}
+	if err := s.users.Create(user); err != nil {
+		if _, getErr := s.users.GetByTenantUsername(tenant.ID, guestUsername); getErr == nil {
+			return s.users.SetPasswordAndLogin(tenant.ID, guestUsername, hash, true)
+		}
+		return err
+	}
+	logger.L().Info("访客账号已创建",
+		zap.String("tenant_code", guestTenantCode),
+		zap.String("username", guestUsername),
+	)
+	return nil
+}
+
+func guestPasswordHash() (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(guestPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return "", fmt.Errorf("hash password: %w", err)
+	}
+	return string(hash), nil
 }
 
 // EnsureTenantAdmin 确保租户下存在 admin。已存在则跳过，不重置密码。

@@ -27,6 +27,15 @@ func TestRandomPassword(t *testing.T) {
 	}
 }
 
+func TestGuestLoginDefaults(t *testing.T) {
+	if guestTenantCode == "" || guestUsername == "" {
+		t.Fatal("guest identity is empty")
+	}
+	if utf8.RuneCountInString(guestPassword) < 6 {
+		t.Fatalf("guest password len=%d, want at least 6", utf8.RuneCountInString(guestPassword))
+	}
+}
+
 func TestIsPlatformAdmin(t *testing.T) {
 	cases := []struct {
 		tenant, user string

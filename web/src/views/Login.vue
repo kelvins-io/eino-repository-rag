@@ -54,13 +54,19 @@ import { tenantIdFromQuery } from '@/utils/helpers'
 
 const { t } = useI18n()
 
+const DEMO_TENANT = 'guest'
+const DEMO_USERNAME = 'guest'
+const DEMO_PASSWORD = 'guest123'
+
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
+const tenantId = tenantIdFromQuery(route.query) || DEMO_TENANT
+const useDemo = tenantId.toLowerCase() === DEMO_TENANT
 const form = reactive({
-  tenant_id: tenantIdFromQuery(route.query) || 'guest',
-  username: '',
-  password: '',
+  tenant_id: tenantId,
+  username: useDemo ? DEMO_USERNAME : '',
+  password: useDemo ? DEMO_PASSWORD : '',
 })
 
 const registerLink = computed(() => {

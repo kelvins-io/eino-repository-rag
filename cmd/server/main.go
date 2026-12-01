@@ -17,8 +17,8 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/config"
 	"github.com/kelvins-io/eino-repository-rag/internal/handler"
 	"github.com/kelvins-io/eino-repository-rag/internal/logger"
-	"github.com/kelvins-io/eino-repository-rag/internal/memory"
 	ragmcp "github.com/kelvins-io/eino-repository-rag/internal/mcp"
+	"github.com/kelvins-io/eino-repository-rag/internal/memory"
 	"github.com/kelvins-io/eino-repository-rag/internal/rag"
 	"github.com/kelvins-io/eino-repository-rag/internal/repository"
 	"github.com/kelvins-io/eino-repository-rag/internal/server"
@@ -66,6 +66,9 @@ func main() {
 	authSvc.SetUploadSizeCeiling(cfg.RAG.MaxUploadFileSizeMB)
 	if err := authSvc.EnsureTenantAdmin(defTenant); err != nil {
 		logger.L().Fatal("ensure default tenant admin failed", zap.Error(err))
+	}
+	if err := authSvc.EnsureGuestLogin(); err != nil {
+		logger.L().Fatal("ensure guest login failed", zap.Error(err))
 	}
 	authHandler := handler.NewAuthHandler(authSvc)
 

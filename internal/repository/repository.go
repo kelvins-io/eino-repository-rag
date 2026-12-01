@@ -1015,6 +1015,23 @@ func (r *UserRepo) ListByTenant(tenantID uint, limit, offset int) ([]model.User,
 	return list, total, nil
 }
 
+// SetPasswordAndLogin 写入密码哈希并设置登录开关。
+func (r *UserRepo) SetPasswordAndLogin(tenantID uint, username, passwordHash string, enabled bool) error {
+	res := r.db.Model(&model.User{}).
+		Where("tenant_id = ? AND username = ?", tenantID, username).
+		Updates(map[string]any{
+			"password_hash": passwordHash,
+			"login_enabled": enabled,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
 // SetLoginEnabled 更新租户内指定用户的登录开关。
 func (r *UserRepo) SetLoginEnabled(tenantID uint, username string, enabled bool) error {
 	res := r.db.Model(&model.User{}).
