@@ -1,6 +1,9 @@
 <template>
   <div class="auth-page">
-    <LanguageSwitch class="auth-lang" />
+    <div class="auth-tools">
+      <ThemeSwitch />
+      <LanguageSwitch />
+    </div>
     <div class="auth-card">
       <div class="auth-brand">EINO RAG</div>
       <h1>{{ t('auth.registerTitle') }}</h1>
@@ -60,6 +63,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import LanguageSwitch from '@/components/LanguageSwitch.vue'
+import ThemeSwitch from '@/components/ThemeSwitch.vue'
 import { api } from '@/api'
 import { setAuth } from '@/utils/auth'
 import { tenantIdFromQuery } from '@/utils/helpers'
@@ -123,12 +127,12 @@ async function onSubmit() {
 
 <style scoped>
 .auth-page {
-  --bg: #f4f6fb;
-  --panel: #ffffff;
-  --line: #e6eaf2;
-  --text: #1f2a37;
-  --muted: #6b7280;
-  --brand: #3b6dff;
+  --bg: var(--app-bg);
+  --panel: var(--app-surface);
+  --line: var(--app-border);
+  --text: var(--app-heading);
+  --muted: var(--app-muted);
+  --brand: var(--app-brand);
 
   min-height: 100vh;
   display: flex;
@@ -137,10 +141,7 @@ async function onSubmit() {
   padding: 24px;
   position: relative;
   color: var(--text);
-  background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(59, 109, 255, 0.18), transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, rgba(17, 24, 39, 0.08), transparent 50%),
-    var(--bg);
+  background: var(--app-bg-glow);
 }
 
 .auth-card {
@@ -150,7 +151,7 @@ async function onSubmit() {
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 28px 28px 24px;
-  box-shadow: 0 12px 40px rgba(17, 24, 39, 0.06);
+  box-shadow: var(--app-shadow);
 }
 
 .auth-brand {
@@ -208,9 +209,12 @@ async function onSubmit() {
   color: var(--brand);
 }
 
-.auth-lang {
+.auth-tools {
   position: absolute;
   top: 20px;
   right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 </style>

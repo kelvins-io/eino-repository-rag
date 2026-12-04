@@ -8,13 +8,7 @@
           <div class="brand-sub">{{ t('layout.brandSub') }}</div>
         </div>
       </div>
-      <el-menu
-        :default-active="active"
-        router
-        background-color="transparent"
-        text-color="#3b4a63"
-        active-text-color="#3b6dff"
-      >
+      <el-menu :default-active="active" router>
         <el-menu-item index="/knowledge-bases">
           <el-icon><Collection /></el-icon>
           <span>{{ t('nav.knowledgeBases') }}</span>
@@ -36,21 +30,17 @@
           <span>{{ t('nav.createTenant') }}</span>
         </el-menu-item>
       </el-menu>
+      <div class="account-dock">
+        <AccountMenu
+          :name="displayName"
+          :tenant-code="tenantCode"
+          :health-ok="healthOk"
+          @logout="logout"
+        />
+      </div>
     </el-aside>
 
     <el-container>
-      <el-header class="header" height="56px">
-        <div class="header-left">{{ pageTitle }}</div>
-        <div class="header-right">
-          <LanguageSwitch />
-          <el-tag effect="plain" size="small">{{ t('layout.tenant', { code: tenantCode }) }}</el-tag>
-          <span class="user">{{ displayName }}</span>
-          <el-tag :type="healthOk ? 'success' : 'danger'" effect="plain" size="small">
-            {{ healthOk ? t('layout.apiOk') : t('layout.apiDown') }}
-          </el-tag>
-          <el-button size="small" @click="logout">{{ t('layout.logout') }}</el-button>
-        </div>
-      </el-header>
       <el-main class="main">
         <router-view />
       </el-main>
@@ -62,7 +52,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import LanguageSwitch from '@/components/LanguageSwitch.vue'
+import AccountMenu from '@/components/AccountMenu.vue'
 import { api } from '@/api'
 import { clearAuth, getAuthTenant, getAuthUser, isPlatformAdmin } from '@/utils/auth'
 
@@ -86,8 +76,6 @@ const active = computed(() => {
   if (route.path.startsWith('/tenants')) return '/tenants'
   return '/knowledge-bases'
 })
-
-const pageTitle = computed(() => (route.meta.titleKey ? t(route.meta.titleKey) : 'Eino RAG'))
 
 function logout() {
   clearAuth()
@@ -120,11 +108,16 @@ onUnmounted(() => {
 }
 
 .aside {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
   background: var(--app-sidebar);
   color: var(--app-sidebar-text);
   display: flex;
   flex-direction: column;
-  border-right: 1px solid #d7e4fb;
+  border-right: 1px solid var(--app-sidebar-border);
+  overflow: hidden;
 }
 
 .brand {
@@ -147,36 +140,18 @@ onUnmounted(() => {
 
 .brand-name {
   font-weight: 650;
-  color: #1f2a37;
+  color: var(--app-heading);
 }
 
 .brand-sub {
   font-size: 12px;
-  color: #6b7c99;
+  color: var(--app-faint);
 }
 
-.header {
-  background: #fff;
-  border-bottom: 1px solid #e2e8f0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-}
-
-.header-left {
-  font-weight: 600;
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.user {
-  color: #334155;
-  font-size: 13px;
+.account-dock {
+  margin-top: auto;
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--app-sidebar-border);
 }
 
 .main {
@@ -189,16 +164,24 @@ onUnmounted(() => {
 }
 
 :deep(.el-menu) {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   border-right: none;
   background: transparent;
+  --el-menu-bg-color: transparent;
+  --el-menu-text-color: var(--app-sidebar-text);
+  --el-menu-hover-text-color: var(--app-sidebar-active);
+  --el-menu-active-color: var(--app-sidebar-active);
+  --el-menu-hover-bg-color: var(--app-menu-hover);
 }
 
 :deep(.el-menu-item:hover) {
-  background: rgba(59, 109, 255, 0.08) !important;
+  background: var(--app-menu-hover) !important;
 }
 
 :deep(.el-menu-item.is-active) {
-  background: rgba(59, 109, 255, 0.14) !important;
+  background: var(--app-menu-active) !important;
   font-weight: 600;
 }
 </style>

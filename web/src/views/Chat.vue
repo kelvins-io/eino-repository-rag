@@ -743,7 +743,7 @@ onMounted(async () => {
 .session-hint {
   margin-top: 6px;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--app-muted-2);
   line-height: 1.4;
 }
 
@@ -764,13 +764,13 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 12px;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--app-muted-2);
 }
 
 .chat-panel {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 160px);
+  height: calc(100vh - 104px);
   min-height: 560px;
   padding: 0;
   overflow: hidden;
@@ -784,13 +784,13 @@ onMounted(async () => {
   flex-direction: column;
   gap: 14px;
   background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.06), transparent 40%),
-    #f8fafc;
+    radial-gradient(circle at top left, rgba(37, 99, 235, 0.08), transparent 40%),
+    var(--app-surface-muted);
 }
 
 .empty {
   margin: auto;
-  color: #94a3b8;
+  color: var(--app-muted-2);
 }
 
 .msg-row {
@@ -824,7 +824,7 @@ onMounted(async () => {
 .feedback-label {
   margin-left: 4px;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--app-muted-2);
 }
 
 .feedback-rate {
@@ -855,7 +855,7 @@ onMounted(async () => {
 
 .tts-btn {
   margin-left: -8px;
-  color: #64748b;
+  color: var(--app-muted);
   padding: 0 8px;
   height: 28px;
 }
@@ -880,7 +880,7 @@ onMounted(async () => {
   padding: 4px 0;
   background: transparent;
   border: none;
-  color: #64748b;
+  color: var(--app-muted);
   font-size: 13px;
 }
 
@@ -900,7 +900,7 @@ onMounted(async () => {
 .source-item {
   margin-bottom: 12px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--app-border);
 }
 
 .source-item:last-child {
@@ -919,18 +919,18 @@ onMounted(async () => {
 
 .source-meta {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--app-muted-2);
 }
 
 .source-origin {
   font-size: 13px;
-  color: #475569;
+  color: var(--app-chip-text);
   margin-bottom: 6px;
   word-break: break-all;
 }
 
 .source-origin-label {
-  color: #64748b;
+  color: var(--app-muted);
 }
 
 .source-link {
@@ -944,7 +944,7 @@ onMounted(async () => {
 
 .source-body {
   font-size: 13px;
-  color: #334155;
+  color: var(--app-text-secondary);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
@@ -959,7 +959,7 @@ onMounted(async () => {
 
 .agent-step {
   font-size: 12px;
-  color: #64748b;
+  color: var(--app-muted);
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -971,8 +971,8 @@ onMounted(async () => {
   font-size: 11px;
   padding: 0 6px;
   border-radius: 4px;
-  background: #e2e8f0;
-  color: #475569;
+  background: var(--app-chip);
+  color: var(--app-chip-text);
 }
 
 .composer {
@@ -980,8 +980,8 @@ onMounted(async () => {
   gap: 12px;
   align-items: flex-end;
   padding: 14px 16px;
-  border-top: 1px solid #e2e8f0;
-  background: #fff;
+  border-top: 1px solid var(--app-border);
+  background: var(--app-surface);
 }
 
 .composer-input {
@@ -1013,7 +1013,7 @@ onMounted(async () => {
   gap: 8px;
   min-height: 22px;
   font-size: 13px;
-  color: #b91c1c;
+  color: var(--app-danger);
   line-height: 1.4;
 }
 
@@ -1035,7 +1035,7 @@ onMounted(async () => {
 }
 
 .speech-live-hint {
-  color: #94a3b8;
+  color: var(--app-muted-2);
   font-size: 12px;
   flex-shrink: 0;
 }

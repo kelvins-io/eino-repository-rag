@@ -32,7 +32,15 @@
     "guest": "User",
     "apiOk": "API OK",
     "apiDown": "API down",
-    "logout": "Log out"
+    "logout": "Log out",
+    "account": "Account and settings",
+    "language": "Language"
+  },
+  "theme": {
+    "label": "Theme",
+    "light": "Light theme",
+    "dark": "Dark theme",
+    "system": "Follow system"
   },
   "auth": {
     "loginTitle": "Log in",

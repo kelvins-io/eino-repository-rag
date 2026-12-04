@@ -32,7 +32,15 @@
     "guest": "用户",
     "apiOk": "API 正常",
     "apiDown": "API 异常",
-    "logout": "退出"
+    "logout": "退出",
+    "account": "账户与设置",
+    "language": "语言"
+  },
+  "theme": {
+    "label": "主题",
+    "light": "浅色主题",
+    "dark": "深色主题",
+    "system": "跟随系统"
   },
   "auth": {
     "loginTitle": "登录",

@@ -201,7 +201,7 @@ onUnmounted(() => {
 
 <style scoped>
 .tenant-name {
-  color: #64748b;
+  color: var(--app-muted);
   font-size: 12px;
 }
 

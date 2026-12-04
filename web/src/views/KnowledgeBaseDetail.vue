@@ -1157,7 +1157,7 @@ onMounted(refreshAll)
   flex-direction: column;
   gap: 6px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--app-border);
 }
 
 .file-meta-row:last-child {
@@ -1167,7 +1167,7 @@ onMounted(refreshAll)
 
 .file-meta-name {
   font-size: 12px;
-  color: #64748b;
+  color: var(--app-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

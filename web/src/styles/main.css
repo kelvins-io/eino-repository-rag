@@ -1,12 +1,60 @@
 :root {
+  color-scheme: light;
   --app-bg: #f4f6fb;
   --app-sidebar: #e8f1ff;
   --app-sidebar-text: #3b4a63;
   --app-sidebar-active: #3b6dff;
+  --app-sidebar-border: #d7e4fb;
   --app-accent: #2563eb;
+  --app-brand: #3b6dff;
+  --app-text: #0f172a;
+  --app-text-secondary: #334155;
+  --app-heading: #1f2a37;
+  --app-muted: #64748b;
+  --app-muted-2: #94a3b8;
+  --app-faint: #6b7c99;
+  --app-surface: #ffffff;
+  --app-surface-muted: #f8fafc;
+  --app-border: #e2e8f0;
+  --app-chip: #e2e8f0;
+  --app-chip-text: #475569;
+  --app-danger: #b91c1c;
+  --app-shadow: 0 12px 40px rgba(17, 24, 39, 0.06);
+  --app-menu-hover: rgba(59, 109, 255, 0.08);
+  --app-menu-active: rgba(59, 109, 255, 0.14);
   --app-bg-glow:
     radial-gradient(1200px 600px at 10% -10%, rgba(59, 109, 255, 0.18), transparent 55%),
     radial-gradient(900px 500px at 100% 0%, rgba(17, 24, 39, 0.08), transparent 50%),
+    var(--app-bg);
+}
+
+html.dark {
+  color-scheme: dark;
+  --app-bg: #0b1020;
+  --app-sidebar: #10182b;
+  --app-sidebar-text: #c5d0e6;
+  --app-sidebar-active: #8eb0ff;
+  --app-sidebar-border: #243044;
+  --app-accent: #3b82f6;
+  --app-brand: #8eb0ff;
+  --app-text: #e5eaf3;
+  --app-text-secondary: #cfd3dc;
+  --app-heading: #f1f5f9;
+  --app-muted: #a3a6ad;
+  --app-muted-2: #8d9095;
+  --app-faint: #93a4bf;
+  --app-surface: #141414;
+  --app-surface-muted: #101014;
+  --app-border: #363637;
+  --app-chip: #262727;
+  --app-chip-text: #cfd3dc;
+  --app-danger: #f89898;
+  --app-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  --app-menu-hover: rgba(142, 176, 255, 0.12);
+  --app-menu-active: rgba(142, 176, 255, 0.2);
+  --app-bg-glow:
+    radial-gradient(1200px 600px at 10% -10%, rgba(59, 109, 255, 0.2), transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, rgba(14, 165, 233, 0.08), transparent 50%),
     var(--app-bg);
 }
 
@@ -21,7 +69,7 @@ body,
   height: 100%;
   font-family: 'IBM Plex Sans', 'Noto Sans SC', system-ui, sans-serif;
   background: var(--app-bg-glow);
-  color: #0f172a;
+  color: var(--app-text);
 }
 
 a {
@@ -46,13 +94,13 @@ a {
 
 .page-header .sub {
   margin: 4px 0 0;
-  color: #64748b;
+  color: var(--app-muted);
   font-size: 13px;
 }
 
 .panel {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
   border-radius: 12px;
   padding: 16px;
 }
@@ -68,26 +116,27 @@ a {
 
 .chat-bubble.user {
   margin-left: auto;
-  background: #2563eb;
+  background: var(--app-accent);
   color: #fff;
 }
 
 .chat-bubble.assistant {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  color: var(--app-text);
 }
 
 .sources-title {
   margin-top: 10px;
   font-size: 12px;
   font-weight: 600;
-  color: #475569;
+  color: var(--app-chip-text);
 }
 
 .source-item {
   font-size: 12px;
-  color: #64748b;
-  background: #f8fafc;
+  color: var(--app-muted);
+  background: var(--app-surface-muted);
   border-radius: 8px;
   padding: 8px 10px;
   margin-top: 8px;
@@ -101,7 +150,7 @@ a {
 }
 
 .source-meta {
-  color: #94a3b8;
+  color: var(--app-muted-2);
   font-weight: 400;
 }
 
