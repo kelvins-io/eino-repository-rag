@@ -104,19 +104,25 @@ onUnmounted(() => {
 <style scoped>
 .layout {
   min-height: 100vh;
+  padding: 12px;
+  gap: 12px;
   background: transparent;
 }
 
 .aside {
   position: sticky;
-  top: 0;
+  top: 12px;
   align-self: flex-start;
-  height: 100vh;
-  background: var(--app-sidebar);
+  height: calc(100vh - 24px);
+  background: var(--glass-sheen);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   color: var(--app-sidebar-text);
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--app-sidebar-border);
+  border: 1px solid var(--glass-stroke);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
   overflow: hidden;
 }
 
@@ -130,12 +136,13 @@ onUnmounted(() => {
 .brand-mark {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #3b82f6, #0ea5e9);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #6aa2ff, #2563eb);
   color: #fff;
   display: grid;
   place-items: center;
   font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 6px 14px rgba(37, 99, 235, 0.28);
 }
 
 .brand-name {
@@ -151,11 +158,12 @@ onUnmounted(() => {
 .account-dock {
   margin-top: auto;
   padding: 8px 12px 12px;
-  border-top: 1px solid var(--app-sidebar-border);
+  border-top: 1px solid var(--glass-stroke);
+  background: var(--glass-bar);
 }
 
 .main {
-  padding: 20px;
+  padding: 8px 8px 8px 4px;
   background: transparent;
 }
 
@@ -176,12 +184,28 @@ onUnmounted(() => {
   --el-menu-hover-bg-color: var(--app-menu-hover);
 }
 
+:deep(.el-menu-item) {
+  height: 40px;
+  margin: 2px 10px;
+  border-radius: var(--radius-control);
+  transition:
+    background var(--motion) var(--ease-glass),
+    color var(--motion) var(--ease-glass),
+    transform var(--motion) var(--ease-glass);
+}
+
 :deep(.el-menu-item:hover) {
   background: var(--app-menu-hover) !important;
 }
 
+:deep(.el-menu-item:active) {
+  transform: scale(0.98);
+}
+
 :deep(.el-menu-item.is-active) {
   background: var(--app-menu-active) !important;
+  color: var(--app-sidebar-active) !important;
   font-weight: 600;
+  box-shadow: inset 0 1px 0 var(--glass-specular), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 </style>

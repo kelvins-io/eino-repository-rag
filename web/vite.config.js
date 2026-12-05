@@ -42,7 +42,23 @@ export default defineConfig(({ mode }) => {
 
   return {
     base,
-    plugins: [vue()],
+    plugins: [
+      vue(),
+      {
+        // lightningcss 只留下 -webkit-backdrop-filter，当前 Chromium 不再认这个前缀。
+        name: 'backdrop-filter-unprefix',
+        generateBundle(_options, bundle) {
+          for (const item of Object.values(bundle)) {
+            if (item.type !== 'asset' || !item.fileName.endsWith('.css')) continue
+            const css = String(item.source)
+            item.source = css.replace(
+              /-webkit-backdrop-filter:([^;}{]+)/g,
+              'backdrop-filter:$1;-webkit-backdrop-filter:$1',
+            )
+          }
+        },
+      },
+    ],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

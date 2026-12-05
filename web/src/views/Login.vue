@@ -121,17 +121,19 @@ async function onSubmit() {
   padding: 24px;
   position: relative;
   color: var(--text);
-  background: var(--app-bg-glow);
+  background: transparent;
 }
 
 .auth-card {
   width: 100%;
   max-width: 400px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  background: var(--glass-sheen);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-stroke);
+  border-radius: var(--radius-panel);
   padding: 28px 28px 24px;
-  box-shadow: var(--app-shadow);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
 }
 
 .auth-brand {
@@ -196,5 +198,12 @@ async function onSubmit() {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 6px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
 }
 </style>

@@ -784,8 +784,8 @@ onMounted(async () => {
   flex-direction: column;
   gap: 14px;
   background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.08), transparent 40%),
-    var(--app-surface-muted);
+    radial-gradient(circle at top left, rgba(37, 99, 235, 0.1), transparent 42%),
+    transparent;
 }
 
 .empty {
@@ -980,8 +980,10 @@ onMounted(async () => {
   gap: 12px;
   align-items: flex-end;
   padding: 14px 16px;
-  border-top: 1px solid var(--app-border);
-  background: var(--app-surface);
+  border-top: 1px solid var(--glass-stroke);
+  background: var(--glass-bar);
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
 }
 
 .composer-input {

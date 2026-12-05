@@ -103,12 +103,13 @@ const initial = computed(() => {
   gap: 10px;
   padding: 6px 8px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   cursor: pointer;
   text-align: left;
   font: inherit;
+  transition: background var(--motion) var(--ease-glass), transform var(--motion) var(--ease-glass);
 }
 
 .account:hover,
@@ -116,10 +117,15 @@ const initial = computed(() => {
   background: var(--app-menu-hover);
 }
 
+.account:active {
+  transform: scale(0.98);
+}
+
 .avatar {
   width: 32px;
   height: 32px;
   border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 10px rgba(37, 99, 235, 0.25);
   flex-shrink: 0;
   display: grid;
   place-items: center;
@@ -211,13 +217,14 @@ const initial = computed(() => {
   gap: 8px;
   padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--el-text-color-regular);
   cursor: pointer;
   text-align: left;
   font: inherit;
   font-size: 13px;
+  transition: background var(--motion) var(--ease-glass), color var(--motion) var(--ease-glass);
 }
 
 .row:hover,
