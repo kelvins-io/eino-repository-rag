@@ -62,6 +62,10 @@ chat:
   max_tokens: 2048
   temperature: 0.3
   timeout_seconds: 120   # 对话 / Agent / 流式生成 HTTP 超时
+  # 模型广场（公开页）。服务启动时拉取一次，之后每天北京时间 0 点刷新。
+  # 只保留免费和限时免费、且同时支持对话与工具调用的模型，供标准 RAG / Agent 下拉选择。
+  model_plaza_url: "https://cloud.siliconflow.cn/open/models"
+  model_plaza_timeout_seconds: 20
 
 # OpenAI 兼容 Embedding（OpenAI / SiliconFlow / 通义等）
 # dimensions: 0/省略 = 不传给 API。SiliconFlow 对 BAAI/bge-m3 传 dimensions 会返回 20015；

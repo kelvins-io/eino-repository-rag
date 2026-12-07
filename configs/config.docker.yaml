@@ -58,6 +58,8 @@ chat:
   max_tokens: 2048
   temperature: 0.3
   timeout_seconds: 120
+  model_plaza_url: "https://cloud.siliconflow.cn/open/models"
+  model_plaza_timeout_seconds: 20
 
 embedding:
   api_key: ""

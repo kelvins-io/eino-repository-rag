@@ -87,6 +87,7 @@ func NewRouter(mode string, kh *handler.KnowledgeHandler, ah *handler.AuthHandle
 
 			chat := protected.Group("/chat")
 			{
+				chat.GET("/models", kh.ListChatModels)
 				chat.POST("/query", kh.Query)
 				if agentEnabled {
 					chat.POST("/agent", kh.AgentQuery)

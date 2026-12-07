@@ -218,6 +218,7 @@ export const api = {
   importDocumentLinks: (data) => http.post('/api/v1/documents/import-links', data),
   uploadLimits: () => http.get('/api/v1/system/upload-limits'),
   chatQuota: () => http.get('/api/v1/chat/quota'),
+  listChatModels: () => http.get('/api/v1/chat/models'),
   transcribeSpeech: (file, { prompt, language } = {}) => {
     const formData = new FormData()
     formData.append('file', file)

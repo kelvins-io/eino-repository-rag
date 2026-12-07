@@ -32,9 +32,15 @@ func (p *Pipeline) AgentQueryStream(ctx context.Context, req QueryRequest, onEve
 	if onEvent == nil {
 		return fmt.Errorf("stream handler is required")
 	}
-	if p.toolChat == nil {
+	binding, err := p.chatBinding(ctx, req.Model)
+	if err != nil {
+		return err
+	}
+	if binding.tool == nil {
 		return fmt.Errorf("agent requires ToolCallingChatModel (openai-compatible chat)")
 	}
+	p.logAnswerModel(req.Model)
+	ctx = withRetrieveLLM(ctx, binding.base)
 	if req.SessionID == "" {
 		req.SessionID = uuid.NewString()
 	}
@@ -136,7 +142,7 @@ func (p *Pipeline) AgentQueryStream(ctx context.Context, req QueryRequest, onEve
 	cb := ub.NewHandlerHelper().Tool(toolCb).Handler()
 
 	ra, err := react.NewAgent(ctx, &react.AgentConfig{
-		ToolCallingModel: p.toolChat,
+		ToolCallingModel: binding.tool,
 		ToolsConfig: compose.ToolsNodeConfig{
 			Tools: []tool.BaseTool{retrieveTool},
 		},

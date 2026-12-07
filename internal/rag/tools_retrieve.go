@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/schema"
@@ -16,6 +17,19 @@ const knowledgeRetrieveToolName = "knowledge_retrieve"
 
 type ctxKeyFilter struct{}
 type ctxKeyCollector struct{}
+type ctxKeyRetrieveLLM struct{}
+
+func withRetrieveLLM(ctx context.Context, chat einomodel.BaseChatModel) context.Context {
+	if chat == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxKeyRetrieveLLM{}, chat)
+}
+
+func retrieveLLMFromCtx(ctx context.Context) einomodel.BaseChatModel {
+	chat, _ := ctx.Value(ctxKeyRetrieveLLM{}).(einomodel.BaseChatModel)
+	return chat
+}
 
 // agentDocCollector 跨多轮 tool 调用累积召回文档，并分配全局引用编号。
 // rounds 保留每一轮 knowledge_retrieve 的原始顺序，供文档召回率使用，不使用合并后的编号当排名。
@@ -169,7 +183,7 @@ func (p *Pipeline) runKnowledgeRetrieve(ctx context.Context, query string, topK 
 	if filter == nil || filter.TenantID == "" {
 		return knowledgeRetrieveOutput{}, fmt.Errorf("knowledge_retrieve: missing tenant filter in context")
 	}
-	docs, err := p.Retrieve(ctx, query, filter)
+	docs, err := p.retrieve(ctx, query, filter, retrieveLLMFromCtx(ctx))
 	if err != nil {
 		return knowledgeRetrieveOutput{}, err
 	}

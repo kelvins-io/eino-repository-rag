@@ -14,6 +14,9 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 	if c.Chat.TimeoutSeconds != 120 {
 		t.Fatalf("chat timeout=%d", c.Chat.TimeoutSeconds)
 	}
+	if c.Chat.PlazaURL != "https://cloud.siliconflow.cn/open/models" || c.Chat.PlazaTimeoutSeconds != 20 {
+		t.Fatalf("plaza url=%s timeout=%d", c.Chat.PlazaURL, c.Chat.PlazaTimeoutSeconds)
+	}
 	if c.Embedding.TimeoutSeconds != 120 {
 		t.Fatalf("embedding timeout=%d", c.Embedding.TimeoutSeconds)
 	}

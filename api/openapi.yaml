@@ -1087,6 +1087,37 @@ paths:
         "500":
           $ref: "#/components/responses/ServerError"
 
+  /api/v1/chat/models:
+    get:
+      tags: [Chat]
+      operationId: listChatModels
+      summary: 可选的免费对话模型
+      description: |
+        来自硅基流动公开模型广场。只包含免费和限时免费、文本对话、且支持函数调用的模型，因此同一列表可用于标准 RAG 和 Agent。
+        服务启动时拉取一次，之后每个北京时间 0 点刷新。拉取失败时保留上一份成功的列表。
+      responses:
+        "200":
+          description: 模型列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ChatModelList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          description: 模型广场暂不可用，且没有缓存
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
   /api/v1/chat/query:
     post:
       tags: [Chat]
@@ -1095,6 +1126,7 @@ paths:
       description: |
         标准线性 RAG，带会话记忆。指定 `directory_id` 时包含该目录及其子目录。
         `session_id` 为空时服务端生成 UUID。同一 `session_id` 会带上短期与长期对话上下文。
+        `model` 省略时使用配置中的 `chat.model`。传入时必须是 `GET /api/v1/chat/models` 返回的 id。
 
         参数校验失败时返回 JSON 错误，不开启流。校验通过后响应为 `text/event-stream`，每条事件一行 `data: {json}`，以空行分隔。
         事件顺序：`meta`（session 与 sources）→ 若干 `delta` → `done`。生成过程中的失败以 `error` 事件返回，HTTP 状态仍为 200。
@@ -2463,6 +2495,11 @@ components:
           items:
             type: string
           description: 可选文档格式 facet（pdf/docx/markdown|md/html/xlsx/pptx/image 等）；多个为 OR；省略则不过滤
+        model:
+          type: string
+          description: |
+            本次问答的对话模型 id。省略时使用配置中的 chat.model。
+            传入时必须属于 GET /api/v1/chat/models，标准 RAG 的生成、检索改写和 Agent 工具调用都使用该模型。
     SourceDocument:
       type: object
       required: [id, chunk_index, content]
@@ -2540,6 +2577,35 @@ components:
           type: string
         tool_count:
           type: integer
+    ChatModelList:
+      type: object
+      required: [models]
+      properties:
+        fetched_at:
+          type: string
+          format: date-time
+          description: 最近一次成功拉取的北京时间
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatModelOption"
+    ChatModelOption:
+      type: object
+      required: [id, name, free_kind]
+      properties:
+        id:
+          type: string
+          description: 传给问答接口的 model，例如 Qwen/Qwen2.5-7B-Instruct
+        name:
+          type: string
+        description:
+          type: string
+        context_len:
+          type: integer
+        free_kind:
+          type: string
+          enum: [free, limited]
+          description: free 为免费，limited 为限时免费或限免
     ChatQuota:
       type: object
       required:

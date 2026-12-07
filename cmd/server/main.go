@@ -23,6 +23,7 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/repository"
 	"github.com/kelvins-io/eino-repository-rag/internal/server"
 	"github.com/kelvins-io/eino-repository-rag/internal/service"
+	"github.com/kelvins-io/eino-repository-rag/internal/siliconflow"
 	"github.com/kelvins-io/eino-repository-rag/internal/tts"
 )
 
@@ -95,6 +96,8 @@ func main() {
 	if err != nil {
 		logger.L().Fatal("init rag pipeline failed", zap.Error(err))
 	}
+	chatCatalog := siliconflow.NewCatalog(cfg.Chat.PlazaURL, time.Duration(cfg.Chat.PlazaTimeoutSeconds)*time.Second)
+	pipeline.SetChatAllowlist(chatCatalog)
 
 	queueCtx, queueCancel := context.WithCancel(context.Background())
 	defer queueCancel()
@@ -114,6 +117,7 @@ func main() {
 	}
 	kh := handler.NewKnowledgeHandler(svc, cfg.RAG)
 	kh.WithSyncWebhookSecret(cfg.Sync.WebhookSecret)
+	kh.WithChatCatalog(chatCatalog)
 	if cfg.ASR.Enabled {
 		kh.WithASR(asr.NewClient(cfg.ASR), cfg.ASR.MaxAudioBytes())
 	}
@@ -134,6 +138,7 @@ func main() {
 	router := server.NewRouter(cfg.Server.Mode, kh, authHandler, tokenMgr, cfg.Agent.Enabled, mcpHTTP)
 	router.MaxMultipartMemory = cfg.RAG.MaxUploadFileSizeBytes()
 
+	go chatCatalog.Run(queueCtx)
 	if cfg.Sync.Enabled {
 		go runLinkSyncCron(queueCtx, svc, cfg.Sync)
 	}

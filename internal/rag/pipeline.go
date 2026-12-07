@@ -35,6 +35,8 @@ type Pipeline struct {
 	embedder   embedding.Embedder
 	chat       einomodel.BaseChatModel
 	toolChat   einomodel.ToolCallingChatModel // Agent 用；OpenAI 兼容 ChatModel 实现此接口
+	allow      chatAllowlist                  // 请求级 model 白名单；空模型仍用 chat
+	chats      chatPool
 	splitter   document.Transformer
 	store      VectorStore
 	blobs      storage.Store
@@ -434,6 +436,9 @@ type QueryRequest struct {
 	DirectoryID      *uint  `json:"directory_id"`
 	// Formats 可选文档格式 facet（pdf/docx/md/…）；空表示不过滤
 	Formats []string `json:"formats,omitempty"`
+	// Model 本次问答使用的对话模型。空则使用配置中的 chat.model。
+	// 非空时必须来自硅基流动免费（含限时免费）且支持标准 RAG 与 Agent 的模型列表。
+	Model string `json:"model,omitempty"`
 	// Filter 由 service 层组装（含目录子孙展开），handler 可不传
 	Filter *RetrieveFilter `json:"-"`
 }
@@ -538,7 +543,13 @@ func (p *Pipeline) QueryStream(ctx context.Context, req QueryRequest, onEvent St
 		req.Filter.TenantID = tenantMeta
 	}
 
-	docs, err := p.retrieve(ctx, req.Query, req.Filter)
+	binding, err := p.chatBinding(ctx, req.Model)
+	if err != nil {
+		return err
+	}
+	p.logAnswerModel(req.Model)
+
+	docs, err := p.retrieve(ctx, req.Query, req.Filter, binding.base)
 	if err != nil {
 		return err
 	}
@@ -568,7 +579,7 @@ func (p *Pipeline) QueryStream(ctx context.Context, req QueryRequest, onEvent St
 		return err
 	}
 
-	answer, err := p.generateStream(ctx, req.Query, docs, history, func(delta string) error {
+	answer, err := p.generateStream(ctx, binding.base, req.Query, docs, history, func(delta string) error {
 		return onEvent(StreamEvent{Type: StreamEventDelta, Content: delta})
 	})
 	if err != nil {
@@ -616,11 +627,13 @@ func messageRowID(msg *dbmodel.Message) uint {
 
 // Retrieve 仅检索不生成（供评测 / 调试）；走完整 expand → hybrid → rerank 路径。
 func (p *Pipeline) Retrieve(ctx context.Context, query string, filter *RetrieveFilter) ([]*schema.Document, error) {
-	return p.retrieve(ctx, query, filter)
+	return p.retrieve(ctx, query, filter, retrieveLLMFromCtx(ctx))
 }
 
-// retrieve 可选 Routing → Expand/Decompose/HyDE 多路 →（跨 KB）Dense(+标题向量/BM25/RRF) → 跨路 RRF → 时效 → MMR → Rerank → TopK → 邻域
-func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveFilter) ([]*schema.Document, error) {
+// retrieve 可选 Routing → Expand/Decompose/HyDE 多路 →（跨 KB）Dense(+标题向量/BM25/RRF) → 跨路 RRF → 时效 → MMR → Rerank → TopK → 邻域。
+// llm 非空且不是默认对话模型时，路由 / 改写 / 分解 / HyDE 改用该模型。
+func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveFilter, llm einomodel.BaseChatModel) ([]*schema.Document, error) {
+	router, expander, decomposer, hyde := p.retrievalLLMs(llm)
 	topK := p.cfg.RAG.TopK
 	if topK <= 0 {
 		topK = 5
@@ -632,8 +645,8 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 		p.cfg.RAG.HybridEnabled,
 	)
 	if p.cfg.RAG.QueryRoutingEnabled {
-		if p.router != nil {
-			routed, rerr := p.router.Route(ctx, query, plan)
+		if router != nil {
+			routed, rerr := router.Route(ctx, query, plan)
 			if rerr != nil {
 				logger.S().Warnf("[rag] query routing failed, use heuristic: %v", rerr)
 				plan = planFromIntent(heuristicIntent(query), plan)
@@ -656,12 +669,12 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 	}
 
 	queries := []string{strings.TrimSpace(query)}
-	if plan.UseExpand && p.expander != nil {
+	if plan.UseExpand && expander != nil {
 		n := p.cfg.RAG.QueryExpandN
 		if n <= 0 {
 			n = 2
 		}
-		variants, err := p.expander.Expand(ctx, query, n)
+		variants, err := expander.Expand(ctx, query, n)
 		if err != nil {
 			logger.S().Warnf("[rag] query expand failed, fallback single query: %v", err)
 		} else if len(variants) > 0 {
@@ -669,12 +682,12 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 			logger.S().Infof("[rag] query expand original=%q variants=%v", query, variants)
 		}
 	}
-	if plan.UseDecompose && p.decomposer != nil {
+	if plan.UseDecompose && decomposer != nil {
 		n := p.cfg.RAG.QueryDecomposeN
 		if n <= 0 {
 			n = 3
 		}
-		subs, derr := p.decomposer.Decompose(ctx, query, n)
+		subs, derr := decomposer.Decompose(ctx, query, n)
 		if derr != nil {
 			logger.S().Warnf("[rag] query decompose failed, skip: %v", derr)
 		} else if len(subs) > 0 {
@@ -682,8 +695,8 @@ func (p *Pipeline) retrieve(ctx context.Context, query string, filter *RetrieveF
 			logger.S().Infof("[rag] query decompose subquestions=%v", subs)
 		}
 	}
-	if plan.UseHyDE && p.hyde != nil {
-		hypo, herr := p.hyde.Generate(ctx, query)
+	if plan.UseHyDE && hyde != nil {
+		hypo, herr := hyde.Generate(ctx, query)
 		if herr != nil {
 			logger.S().Warnf("[rag] hyde failed, skip: %v", herr)
 		} else if strings.TrimSpace(hypo) != "" {
@@ -944,12 +957,16 @@ func (p *Pipeline) generate(
 
 func (p *Pipeline) generateStream(
 	ctx context.Context,
+	chat einomodel.BaseChatModel,
 	query string,
 	docs []*schema.Document,
 	history *memory.ContextPack,
 	onDelta func(string) error,
 ) (string, error) {
-	reader, err := p.chat.Stream(ctx, p.buildMessages(query, docs, history))
+	if chat == nil {
+		chat = p.chat
+	}
+	reader, err := chat.Stream(ctx, p.buildMessages(query, docs, history))
 	if err != nil {
 		return "", fmt.Errorf("chat stream: %w", err)
 	}

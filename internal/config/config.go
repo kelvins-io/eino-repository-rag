@@ -208,6 +208,10 @@ type ChatConfig struct {
 	Temperature float32 `yaml:"temperature"`
 	// TimeoutSeconds 对话/Agent/摘要等 LLM HTTP 超时；0 表示 120s
 	TimeoutSeconds int `yaml:"timeout_seconds"`
+	// PlazaURL 硅基流动模型广场页面。空则使用公开广场，每天北京时间 0 点拉取免费且支持工具调用的对话模型。
+	PlazaURL string `yaml:"model_plaza_url"`
+	// PlazaTimeoutSeconds 拉取模型广场的 HTTP 超时；0 表示 20s
+	PlazaTimeoutSeconds int `yaml:"model_plaza_timeout_seconds"`
 }
 
 type EmbeddingConfig struct {
@@ -498,6 +502,9 @@ func (c *Config) applyEnv() {
 		// 兼容旧环境变量名
 		c.Chat.APIKey = v
 	}
+	if v := strings.TrimSpace(os.Getenv("CHAT_MODEL_PLAZA_URL")); v != "" {
+		c.Chat.PlazaURL = v
+	}
 	if v := os.Getenv("EMBEDDING_API_KEY"); v != "" {
 		c.Embedding.APIKey = v
 	}
@@ -760,6 +767,12 @@ func (c *Config) setDefaults() {
 	}
 	if c.Chat.TimeoutSeconds <= 0 {
 		c.Chat.TimeoutSeconds = 120
+	}
+	if strings.TrimSpace(c.Chat.PlazaURL) == "" {
+		c.Chat.PlazaURL = "https://cloud.siliconflow.cn/open/models"
+	}
+	if c.Chat.PlazaTimeoutSeconds <= 0 {
+		c.Chat.PlazaTimeoutSeconds = 20
 	}
 	if c.Embedding.Model == "" {
 		c.Embedding.Model = "text-embedding-3-small"

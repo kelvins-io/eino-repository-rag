@@ -25,6 +25,7 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/rag"
 	"github.com/kelvins-io/eino-repository-rag/internal/repository"
 	"github.com/kelvins-io/eino-repository-rag/internal/service"
+	"github.com/kelvins-io/eino-repository-rag/internal/siliconflow"
 	"github.com/kelvins-io/eino-repository-rag/internal/tts"
 )
 
@@ -38,6 +39,7 @@ type KnowledgeHandler struct {
 	speaker             tts.Speaker
 	defaultRecallK      int
 	syncWebhookSecret   string
+	catalog             *siliconflow.Catalog
 }
 
 func NewKnowledgeHandler(svc *service.KnowledgeService, uploadCfg config.RAGConfig) *KnowledgeHandler {
@@ -68,6 +70,15 @@ func (h *KnowledgeHandler) WithTTS(s tts.Speaker) *KnowledgeHandler {
 		return h
 	}
 	h.speaker = s
+	return h
+}
+
+// WithChatCatalog 注入硅基流动免费问答模型目录。
+func (h *KnowledgeHandler) WithChatCatalog(cat *siliconflow.Catalog) *KnowledgeHandler {
+	if h == nil {
+		return h
+	}
+	h.catalog = cat
 	return h
 }
 
@@ -737,6 +748,21 @@ func (h *KnowledgeHandler) Query(c *gin.Context) {
 	h.streamChat(c, h.svc.QueryStream)
 }
 
+// ListChatModels GET /api/v1/chat/models — 硅基流动免费（含限时免费）且支持标准 RAG 与 Agent 的模型。
+func (h *KnowledgeHandler) ListChatModels(c *gin.Context) {
+	if h.catalog == nil {
+		fail(c, http.StatusServiceUnavailable, siliconflow.ErrUnavailable.Error())
+		return
+	}
+	snap, err := h.catalog.List(c.Request.Context())
+	if err != nil {
+		logger.L().Warn("list chat models failed", zap.Error(err))
+		fail(c, http.StatusServiceUnavailable, siliconflow.ErrUnavailable.Error())
+		return
+	}
+	ok(c, snap)
+}
+
 // ChatQuota GET /api/v1/chat/quota — 当前租户今日剩余新建会话和语音输入次数
 func (h *KnowledgeHandler) ChatQuota(c *gin.Context) {
 	quota, err := h.svc.ChatQuota(currentTenantID(c))
@@ -901,6 +927,16 @@ func (h *KnowledgeHandler) streamChat(c *gin.Context, run func(context.Context, 
 	if req.Query == "" {
 		fail(c, http.StatusBadRequest, "query is required")
 		return
+	}
+	if h.catalog != nil {
+		if err := h.catalog.Check(c.Request.Context(), req.Model); err != nil {
+			code := http.StatusBadRequest
+			if errors.Is(err, siliconflow.ErrUnavailable) {
+				code = http.StatusServiceUnavailable
+			}
+			fail(c, code, err.Error())
+			return
+		}
 	}
 	req.UserID = currentUserID(c)
 	req.TenantID = currentTenantID(c)

@@ -21,6 +21,29 @@
                 {{ t('chat.agentHint') }}
               </div>
             </el-form-item>
+            <el-form-item :label="t('chat.model')">
+              <el-select
+                v-model="modelId"
+                filterable
+                :loading="modelsLoading"
+                :placeholder="t('chat.modelPh')"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="m in models"
+                  :key="m.id"
+                  :label="modelLabel(m)"
+                  :value="m.id"
+                >
+                  <div class="model-option" :title="m.description || m.id">
+                    <span class="model-option-name">{{ m.name || m.id }}</span>
+                    <el-tag size="small" :type="m.free_kind === 'limited' ? 'warning' : 'success'">
+                      {{ m.free_kind === 'limited' ? t('chat.limitedFree') : t('chat.free') }}
+                    </el-tag>
+                  </div>
+                </el-option>
+              </el-select>
+            </el-form-item>
             <el-form-item :label="t('chat.knowledgeBase')">
               <el-select
                 v-model="kbId"
@@ -266,7 +289,7 @@
               <el-button
                 type="primary"
                 :loading="asking"
-                :disabled="!kbId || !query.trim() || listening || transcribing"
+                :disabled="!kbId || !modelId || !query.trim() || listening || transcribing"
                 @click="ask"
               >
                 {{ t('chat.send') }}
@@ -310,7 +333,11 @@ const sessionRemaining = ref(null)
 const voiceRemaining = ref(null)
 const ttsRemaining = ref(null)
 const listRef = ref()
+const MODEL_KEY = 'eino_rag_chat_model'
 const chatMode = ref('rag')
+const models = ref([])
+const modelId = ref(localStorage.getItem(MODEL_KEY) || '')
+const modelsLoading = ref(false)
 const {
   listening,
   transcribing,
@@ -368,6 +395,33 @@ const newSessionLabel = computed(() => {
 const voiceButtonLabel = computed(() => {
   if (voiceRemaining.value == null) return t('chat.voiceInput')
   return t('chat.voiceRemaining', { n: voiceRemaining.value })
+})
+
+function modelLabel(m) {
+  const kind = m.free_kind === 'limited' ? t('chat.limitedFree') : t('chat.free')
+  return `${m.name || m.id} · ${kind}`
+}
+
+async function loadModels() {
+  modelsLoading.value = true
+  try {
+    const data = await api.listChatModels()
+    models.value = data?.models || []
+    const saved = modelId.value
+    const exists = models.value.some((m) => m.id === saved)
+    if (!exists) {
+      modelId.value = models.value[0]?.id || ''
+    }
+    if (modelId.value) localStorage.setItem(MODEL_KEY, modelId.value)
+  } catch {
+    models.value = []
+  } finally {
+    modelsLoading.value = false
+  }
+}
+
+watch(modelId, (id) => {
+  if (id) localStorage.setItem(MODEL_KEY, id)
 })
 
 async function loadQuota() {
@@ -646,6 +700,10 @@ async function speak(idx, text) {
 async function ask() {
   const q = query.value.trim()
   if (!q || !kbId.value || asking.value) return
+  if (!modelId.value) {
+    ElMessage.warning(t('chat.modelRequired'))
+    return
+  }
   stopSpeak()
 
   messages.value.push({ role: 'user', content: q, relevant_doc_ids: [] })
@@ -660,6 +718,7 @@ async function ask() {
       session_id: sessionId.value,
       knowledge_base_id: kbId.value,
       query: q,
+      model: modelId.value,
     }
     if (directoryId.value) {
       payload.directory_id = directoryId.value
@@ -731,7 +790,7 @@ async function ask() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadKbs(), loadQuota()])
+  await Promise.all([loadKbs(), loadQuota(), loadModels()])
 })
 </script>
 
@@ -745,6 +804,19 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--app-muted-2);
   line-height: 1.4;
+}
+
+.model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.model-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .session-option {
