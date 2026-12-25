@@ -265,8 +265,6 @@ type Tenant struct {
 	MaxFileSizeMB  int       `gorm:"not null;default:5" json:"max_file_size_mb"`
 	MaxSessions    int       `gorm:"not null;default:5" json:"max_sessions"`
 	MaxTurns       int       `gorm:"not null;default:5" json:"max_turns"`
-	MaxVoiceInputs int       `gorm:"not null;default:5" json:"max_voice_inputs"`
-	MaxTTS         int       `gorm:"not null;default:5" json:"max_tts"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
@@ -282,10 +280,6 @@ const (
 	DefaultTenantMaxSessions = 5
 	// DefaultTenantMaxTurns 租户默认单条会话的提问轮次上限
 	DefaultTenantMaxTurns = 5
-	// DefaultTenantMaxVoiceInputs 租户默认每天语音输入次数
-	DefaultTenantMaxVoiceInputs = 5
-	// DefaultTenantMaxTTS 租户默认每天文字转语音次数
-	DefaultTenantMaxTTS = 5
 )
 
 // UploadMaxFiles 有效的文件总数上限。未配置时用默认值。
@@ -325,22 +319,6 @@ func (t Tenant) TurnMax() int {
 	return t.MaxTurns
 }
 
-// VoiceInputMax 有效的每日语音输入次数。未配置时用默认值。
-func (t Tenant) VoiceInputMax() int {
-	if t.MaxVoiceInputs <= 0 {
-		return DefaultTenantMaxVoiceInputs
-	}
-	return t.MaxVoiceInputs
-}
-
-// TTSMax 有效的每日文字转语音次数。未配置时用默认值。
-func (t Tenant) TTSMax() int {
-	if t.MaxTTS <= 0 {
-		return DefaultTenantMaxTTS
-	}
-	return t.MaxTTS
-}
-
 // User 租户下的登录用户
 type User struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
@@ -359,19 +337,6 @@ func (User) TableName() string { return "users" }
 func (u User) AuthUserID() string {
 	return strconv.FormatUint(uint64(u.ID), 10)
 }
-
-// TenantSpeechUsage 租户当天的语音输入与文字转语音次数。
-type TenantSpeechUsage struct {
-	ID          uint      `gorm:"primaryKey" json:"id"`
-	TenantID    uint      `gorm:"not null;uniqueIndex:idx_tenant_speech_day,priority:1" json:"tenant_id"`
-	Day         string    `gorm:"size:10;not null;uniqueIndex:idx_tenant_speech_day,priority:2" json:"day"`
-	VoiceInputs int       `gorm:"not null;default:0" json:"voice_inputs"`
-	TTSCount    int       `gorm:"not null;default:0" json:"tts_count"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
-func (TenantSpeechUsage) TableName() string { return "tenant_speech_usages" }
 
 // ShanghaiLocation 北京时间。加载失败时用固定东八区。
 func ShanghaiLocation() *time.Location {

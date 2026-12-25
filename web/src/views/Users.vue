@@ -10,12 +10,12 @@
     <div class="panel">
       <el-table v-loading="loading" :data="list" stripe>
         <el-table-column prop="username" :label="t('auth.username')" min-width="160" show-overflow-tooltip />
-        <el-table-column :label="t('common.createdAt')" width="180">
+        <el-table-column v-if="!isMobile" :label="t('common.createdAt')" width="180">
           <template #default="{ row }">
             {{ formatTime(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column :label="t('users.tenantAdmin')" width="140">
+        <el-table-column :label="t('users.tenantAdmin')" :width="isMobile ? 100 : 140">
           <template #default="{ row }">
             <el-tag :type="row.is_admin ? 'success' : 'info'" size="small">
               {{ row.is_admin ? t('common.yes') : t('common.no') }}
@@ -52,11 +52,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import { useIsMobile } from '@/composables/useBreakpoint'
 import { api } from '@/api'
 import { getAuthUser } from '@/utils/auth'
 import { formatTime } from '@/utils/helpers'
 
 const { t } = useI18n()
+const isMobile = useIsMobile()
 
 const loading = ref(false)
 const list = ref([])
@@ -109,5 +111,11 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+@media (max-width: 767px) {
+  .pager {
+    justify-content: center;
+  }
 }
 </style>

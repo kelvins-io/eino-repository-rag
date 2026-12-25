@@ -12,7 +12,6 @@ import (
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
 
-	"github.com/kelvins-io/eino-repository-rag/internal/asr"
 	"github.com/kelvins-io/eino-repository-rag/internal/auth"
 	"github.com/kelvins-io/eino-repository-rag/internal/config"
 	"github.com/kelvins-io/eino-repository-rag/internal/handler"
@@ -24,7 +23,6 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/server"
 	"github.com/kelvins-io/eino-repository-rag/internal/service"
 	"github.com/kelvins-io/eino-repository-rag/internal/siliconflow"
-	"github.com/kelvins-io/eino-repository-rag/internal/tts"
 )
 
 func main() {
@@ -103,7 +101,6 @@ func main() {
 	defer queueCancel()
 
 	svc := service.NewKnowledgeService(docRepo, kbRepo, dirRepo, msgRepo, userRepo, tenantRepo, memMgr, pipeline)
-	svc.SetSpeechUsage(repository.NewSpeechUsageRepo(db))
 	svc.SetRedis(rdb)
 	svc.SetSyncConfig(cfg.Sync)
 	retrievalRepo := repository.NewRetrievalRepo(db)
@@ -118,12 +115,6 @@ func main() {
 	kh := handler.NewKnowledgeHandler(svc, cfg.RAG)
 	kh.WithSyncWebhookSecret(cfg.Sync.WebhookSecret)
 	kh.WithChatCatalog(chatCatalog)
-	if cfg.ASR.Enabled {
-		kh.WithASR(asr.NewClient(cfg.ASR), cfg.ASR.MaxAudioBytes())
-	}
-	if cfg.TTS.Enabled {
-		kh.WithTTS(tts.NewClient(cfg.TTS))
-	}
 	var mcpHTTP http.Handler
 	if cfg.MCP.IsEnabled() {
 		mcpSrv := ragmcp.NewServer(ragmcp.Deps{

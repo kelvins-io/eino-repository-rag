@@ -22,8 +22,6 @@ type Config struct {
 	Embedding   EmbeddingConfig   `yaml:"embedding"`
 	RAG         RAGConfig         `yaml:"rag"`
 	Rerank      RerankConfig      `yaml:"rerank"`
-	ASR         ASRConfig         `yaml:"asr"`
-	TTS         TTSConfig         `yaml:"tts"`
 	Memory      MemoryConfig      `yaml:"memory"`
 	Agent       AgentConfig       `yaml:"agent"`
 	Sync        SyncConfig        `yaml:"sync"`
@@ -338,7 +336,7 @@ type RAGConfig struct {
 	// CitationFilterSources 校验后仅在 done 事件中保留被引用的 sources（默认 false，保留全部召回）
 	CitationFilterSources bool `yaml:"citation_filter_sources"`
 
-	// OCR 扫描 PDF / 图片 / 无文字 PPTX·DOCX（外部 Vision OCR，如 SiliconFlow DeepSeek-OCR）
+	// OCR 扫描 PDF / 图片 / 无文字 PPTX·DOCX（外部 Vision OCR，如 SiliconFlow PaddleOCR-VL-1.5）
 	OCR OCRConfig `yaml:"ocr"`
 }
 
@@ -349,9 +347,9 @@ type OCRConfig struct {
 	APIKey string `yaml:"api_key"`
 	// BaseURL 为空时回退 embedding.base_url，如 https://api.siliconflow.cn/v1
 	BaseURL string `yaml:"base_url"`
-	// Model 视觉 OCR 模型，默认 deepseek-ai/DeepSeek-OCR
+	// Model 视觉 OCR 模型，默认 PaddlePaddle/PaddleOCR-VL-1.5
 	Model string `yaml:"model"`
-	// Prompt 识别提示词，默认 Free OCR.
+	// Prompt 识别提示词，默认 OCR:
 	Prompt string `yaml:"prompt"`
 	// TimeoutSeconds HTTP 超时；0 表示 120s
 	TimeoutSeconds int `yaml:"timeout_seconds"`
@@ -383,52 +381,6 @@ type RerankConfig struct {
 	TopN int `yaml:"top_n"`
 	// TimeoutSeconds HTTP 超时；0 表示 30s
 	TimeoutSeconds int `yaml:"timeout_seconds"`
-}
-
-// ASRConfig 语音转写（OpenAI 兼容 /audio/transcriptions，如 SiliconFlow SenseVoice）
-type ASRConfig struct {
-	Enabled bool   `yaml:"enabled"`
-	APIKey  string `yaml:"api_key"`
-	Model   string `yaml:"model"`
-	BaseURL string `yaml:"base_url"`
-	// Language 识别语言，如 zh；空则由上游自动检测
-	Language string `yaml:"language"`
-	// Prompt 热词 / 领域提示，会与请求里的 prompt 拼接
-	Prompt string `yaml:"prompt"`
-	// TimeoutSeconds HTTP 超时；0 表示 60s
-	TimeoutSeconds int `yaml:"timeout_seconds"`
-	// MaxAudioMB 上传音频大小上限；0 表示 8
-	MaxAudioMB int `yaml:"max_audio_mb"`
-}
-
-func (c ASRConfig) Timeout() time.Duration {
-	return secondsOr(c.TimeoutSeconds, 60)
-}
-
-func (c ASRConfig) MaxAudioBytes() int64 {
-	mb := c.MaxAudioMB
-	if mb <= 0 {
-		mb = 8
-	}
-	return int64(mb) * 1024 * 1024
-}
-
-// TTSConfig 问答结果语音合成（OpenAI 兼容 /audio/speech，如 SiliconFlow CosyVoice）
-type TTSConfig struct {
-	Enabled bool   `yaml:"enabled"`
-	APIKey  string `yaml:"api_key"`
-	Model   string `yaml:"model"`
-	BaseURL string `yaml:"base_url"`
-	// Voice 音色名，如 anna；不含 ":" 时会拼成 model:voice
-	Voice string `yaml:"voice"`
-	// TimeoutSeconds HTTP 超时；0 表示 60s
-	TimeoutSeconds int `yaml:"timeout_seconds"`
-	// MaxChars 单次朗读最大字符数；0 表示 4000
-	MaxChars int `yaml:"max_chars"`
-}
-
-func (c TTSConfig) Timeout() time.Duration {
-	return secondsOr(c.TimeoutSeconds, 60)
 }
 
 type MemoryConfig struct {
@@ -549,27 +501,6 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("RERANK_MODEL"); v != "" {
 		c.Rerank.Model = v
 	}
-	if v := os.Getenv("ASR_API_KEY"); v != "" {
-		c.ASR.APIKey = v
-	}
-	if v := os.Getenv("ASR_BASE_URL"); v != "" {
-		c.ASR.BaseURL = v
-	}
-	if v := os.Getenv("ASR_MODEL"); v != "" {
-		c.ASR.Model = v
-	}
-	if v := os.Getenv("TTS_API_KEY"); v != "" {
-		c.TTS.APIKey = v
-	}
-	if v := os.Getenv("TTS_BASE_URL"); v != "" {
-		c.TTS.BaseURL = v
-	}
-	if v := os.Getenv("TTS_MODEL"); v != "" {
-		c.TTS.Model = v
-	}
-	if v := os.Getenv("TTS_VOICE"); v != "" {
-		c.TTS.Voice = v
-	}
 	if v := os.Getenv("JWT_SECRET"); v != "" {
 		c.JWT.Secret = v
 	}
@@ -603,10 +534,6 @@ func (c *Config) applyEnv() {
 	}
 	applyPositiveIntEnv(&c.Embedding.TimeoutSeconds, "EMBEDDING_TIMEOUT_SECONDS")
 	applyPositiveIntEnv(&c.Rerank.TimeoutSeconds, "RERANK_TIMEOUT_SECONDS")
-	applyPositiveIntEnv(&c.ASR.TimeoutSeconds, "ASR_TIMEOUT_SECONDS")
-	applyPositiveIntEnv(&c.ASR.MaxAudioMB, "ASR_MAX_AUDIO_MB")
-	applyPositiveIntEnv(&c.TTS.TimeoutSeconds, "TTS_TIMEOUT_SECONDS")
-	applyPositiveIntEnv(&c.TTS.MaxChars, "TTS_MAX_CHARS")
 	applyPositiveIntEnv(&c.RAG.OCR.TimeoutSeconds, "OCR_TIMEOUT_SECONDS")
 	applyPositiveIntEnv(&c.RAG.QueryExpandTimeoutSeconds, "QUERY_EXPAND_TIMEOUT_SECONDS")
 	applyPositiveIntEnv(&c.Memory.SummaryTimeoutSeconds, "MEMORY_SUMMARY_TIMEOUT_SECONDS")
@@ -884,10 +811,10 @@ func (c *Config) setDefaults() {
 		c.RAG.OCR.BaseURL = c.Embedding.BaseURL
 	}
 	if c.RAG.OCR.Model == "" {
-		c.RAG.OCR.Model = "deepseek-ai/DeepSeek-OCR"
+		c.RAG.OCR.Model = "PaddlePaddle/PaddleOCR-VL-1.5"
 	}
 	if c.RAG.OCR.Prompt == "" {
-		c.RAG.OCR.Prompt = "Free OCR."
+		c.RAG.OCR.Prompt = "OCR:"
 	}
 	if c.RAG.OCR.TimeoutSeconds <= 0 {
 		c.RAG.OCR.TimeoutSeconds = 120
@@ -906,42 +833,6 @@ func (c *Config) setDefaults() {
 	}
 	if c.Rerank.TimeoutSeconds <= 0 {
 		c.Rerank.TimeoutSeconds = 30
-	}
-	if c.ASR.APIKey == "" {
-		c.ASR.APIKey = c.Embedding.APIKey
-	}
-	if c.ASR.BaseURL == "" {
-		c.ASR.BaseURL = c.Embedding.BaseURL
-	}
-	if c.ASR.Model == "" {
-		c.ASR.Model = "FunAudioLLM/SenseVoiceSmall"
-	}
-	if c.ASR.Language == "" {
-		c.ASR.Language = "zh"
-	}
-	if c.ASR.TimeoutSeconds <= 0 {
-		c.ASR.TimeoutSeconds = 60
-	}
-	if c.ASR.MaxAudioMB <= 0 {
-		c.ASR.MaxAudioMB = 8
-	}
-	if c.TTS.APIKey == "" {
-		c.TTS.APIKey = c.ASR.APIKey
-	}
-	if c.TTS.BaseURL == "" {
-		c.TTS.BaseURL = c.ASR.BaseURL
-	}
-	if c.TTS.Model == "" {
-		c.TTS.Model = "FunAudioLLM/CosyVoice2-0.5B"
-	}
-	if c.TTS.Voice == "" {
-		c.TTS.Voice = "anna"
-	}
-	if c.TTS.TimeoutSeconds <= 0 {
-		c.TTS.TimeoutSeconds = 60
-	}
-	if c.TTS.MaxChars <= 0 {
-		c.TTS.MaxChars = 4000
 	}
 	if c.Memory.ShortTermTTLMinutes == 0 {
 		c.Memory.ShortTermTTLMinutes = 60

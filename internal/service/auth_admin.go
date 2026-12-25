@@ -55,14 +55,12 @@ func (s *AuthService) ensureGuestTenant() (*model.Tenant, error) {
 		return nil, err
 	}
 	t = &model.Tenant{
-		Code:           guestTenantCode,
-		Name:           guestTenantName,
-		MaxFiles:       model.DefaultTenantMaxFiles,
-		MaxFileSizeMB:  model.DefaultTenantMaxFileSizeMB,
-		MaxSessions:    model.DefaultTenantMaxSessions,
-		MaxTurns:       model.DefaultTenantMaxTurns,
-		MaxVoiceInputs: model.DefaultTenantMaxVoiceInputs,
-		MaxTTS:         model.DefaultTenantMaxTTS,
+		Code:          guestTenantCode,
+		Name:          guestTenantName,
+		MaxFiles:      model.DefaultTenantMaxFiles,
+		MaxFileSizeMB: model.DefaultTenantMaxFileSizeMB,
+		MaxSessions:   model.DefaultTenantMaxSessions,
+		MaxTurns:      model.DefaultTenantMaxTurns,
 	}
 	if err := s.tenants.Create(t); err != nil {
 		if existing, getErr := s.tenants.GetByCode(guestTenantCode); getErr == nil {

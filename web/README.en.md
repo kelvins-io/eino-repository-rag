@@ -62,7 +62,7 @@ Unauthenticated visits to protected routes redirect to `/login`. Accounts other 
 | `/tenant-manage` | Platform admin: tenant quotas and today's usage |
 | `/tenants` | Platform admin: create a tenant |
 
-Q&A uses SSE (`/chat/query`, `/chat/agent`). Import count, sessions, voice, and TTS follow tenant quotas; buttons disable when a cap is reached. After a successful index the source file is removed; reindex is disabled only when there is no local file and `source` is not a re-fetchable document/Youdao link.
+Q&A uses SSE (`/chat/query`, `/chat/agent`). Import count and sessions follow tenant quotas; buttons disable when a cap is reached. After a successful index the source file is removed; reindex is disabled only when there is no local file and `source` is not a re-fetchable document/Youdao link.
 
 ## Language
 

@@ -5,12 +5,21 @@
         <h2>{{ t('chat.title') }}</h2>
         <p class="sub">{{ t('chat.sub') }}</p>
       </div>
-      <el-button :disabled="sessionRemaining === 0" @click="resetSession">{{ newSessionLabel }}</el-button>
+      <div class="header-actions">
+        <el-button v-if="isMobile" @click="settingsOpen = true">{{ t('chat.settings') }}</el-button>
+        <el-button :disabled="sessionRemaining === 0" @click="resetSession">{{ newSessionLabel }}</el-button>
+      </div>
     </div>
 
-    <el-row :gutter="16">
-      <el-col :span="6">
-        <div class="panel side">
+    <div v-if="isMobile && settingsOpen" class="settings-mask" @click="settingsOpen = false" />
+
+    <el-row :gutter="16" class="chat-body">
+      <el-col :xs="24" :sm="24" :md="6">
+        <div class="panel side" :class="{ 'is-open': settingsOpen }">
+          <div v-if="isMobile" class="side-toolbar">
+            <span>{{ t('chat.settings') }}</span>
+            <el-button text @click="settingsOpen = false">{{ t('common.cancel') }}</el-button>
+          </div>
           <el-form label-position="top">
             <el-form-item :label="t('chat.mode')">
               <el-radio-group v-model="chatMode" size="small">
@@ -106,7 +115,7 @@
         </div>
       </el-col>
 
-      <el-col :span="18">
+      <el-col :xs="24" :sm="24" :md="18" class="chat-main-col">
         <div class="panel chat-panel">
           <div ref="listRef" class="messages">
             <div v-if="!messages.length" class="empty">
@@ -122,23 +131,6 @@
                 {{ messageText(m) }}
               </div>
               <div v-if="showActions(m, idx)" class="msg-actions">
-                <el-button
-                  v-if="canSpeak(m, idx)"
-                  class="tts-btn"
-                  text
-                  size="small"
-                  :loading="loadingIdx === idx"
-                  :type="speakingIdx === idx ? 'primary' : ''"
-                  :disabled="ttsRemaining === 0 && speakingIdx !== idx && loadingIdx !== idx"
-                  :aria-label="ttsButtonLabel(idx)"
-                  @click="speak(idx, m.content)"
-                >
-                  <el-icon>
-                    <VideoPause v-if="speakingIdx === idx" />
-                    <VideoPlay v-else />
-                  </el-icon>
-                  {{ speakingIdx === idx ? t('chat.stopSpeak') : t('chat.speak') }}
-                </el-button>
                 <div v-if="canFeedback(m, idx)" class="feedback">
                   <el-button
                     text
@@ -256,40 +248,15 @@
                 v-model="query"
                 type="textarea"
                 :rows="3"
-                :placeholder="speechPlaceholder"
+                :placeholder="t('chat.placeholder')"
                 @keydown="onKeydown"
               />
-              <div v-if="listening || transcribing" class="speech-live">
-                <span class="speech-dot" />
-                <span class="speech-live-text">
-                  {{ statusText || (transcribing ? t('chat.recognizingLive') : t('chat.recordingLive')) }}
-                </span>
-                <span v-if="listening" class="speech-live-hint">{{ t('chat.silenceHint') }}</span>
-              </div>
             </div>
             <div class="composer-actions">
-              <el-tooltip :content="speechTip" placement="top">
-                <span class="speech-btn-wrap">
-                  <el-button
-                    class="speech-btn"
-                    :class="{ 'is-listening': listening }"
-                    :type="listening ? 'danger' : 'default'"
-                    :loading="transcribing"
-                    :disabled="asking || transcribing || !speechSupported || voiceRemaining === 0"
-                    :aria-label="speechAriaLabel"
-                    @click="toggleSpeech"
-                  >
-                    <el-icon>
-                      <Microphone />
-                    </el-icon>
-                    <span>{{ voiceButtonLabel }}</span>
-                  </el-button>
-                </span>
-              </el-tooltip>
               <el-button
                 type="primary"
                 :loading="asking"
-                :disabled="!kbId || !modelId || !query.trim() || listening || transcribing"
+                :disabled="!kbId || !modelId || !query.trim()"
                 @click="ask"
               >
                 {{ t('chat.send') }}
@@ -303,18 +270,18 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { Microphone, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { useIsMobile } from '@/composables/useBreakpoint'
 import { api } from '@/api'
 import { isTenantAdmin } from '@/utils/auth'
-import { useSpeechInput } from '@/composables/useSpeechInput'
-import { useSpeechOutput } from '@/composables/useSpeechOutput'
 import { EMPTY_ANSWER, getSessionId, isHttpUrl, newSessionId, setSessionId } from '@/utils/helpers'
 
 const { t, locale } = useI18n()
 
+const isMobile = useIsMobile()
+const settingsOpen = ref(false)
 const sessionId = ref(getSessionId())
 const sessions = ref([])
 const sessionsLoading = ref(false)
@@ -330,71 +297,25 @@ const labelingId = ref(0)
 const kbDocs = ref([])
 const tenantAdmin = computed(() => isTenantAdmin())
 const sessionRemaining = ref(null)
-const voiceRemaining = ref(null)
-const ttsRemaining = ref(null)
 const listRef = ref()
 const MODEL_KEY = 'eino_rag_chat_model'
 const chatMode = ref('rag')
 const models = ref([])
 const modelId = ref(localStorage.getItem(MODEL_KEY) || '')
 const modelsLoading = ref(false)
-const {
-  listening,
-  transcribing,
-  statusText,
-  supported: speechSupported,
-  toggle: toggleSpeech,
-  stop: stopSpeech,
-} = useSpeechInput(query, {
-  getPrompt() {
-    const kb = kbs.value.find((item) => item.id === kbId.value)
-    return kb?.name ? t('chat.speechPromptWithKb', { name: kb.name }) : t('chat.speechPrompt')
-  },
-  onTranscribed: () => loadQuota(),
-})
-const {
-  speakingIdx,
-  loadingIdx,
-  toggle: toggleSpeak,
-  stop: stopSpeak,
-} = useSpeechOutput()
 
-watch(listening, (on) => {
-  if (on) stopSpeak()
+watch(isMobile, (mobile) => {
+  if (!mobile) settingsOpen.value = false
 })
 
-watch(transcribing, (on, prev) => {
-  if (prev && !on) loadQuota()
-})
-
-const speechPlaceholder = computed(() => {
-  if (transcribing.value) return t('chat.recognizing')
-  if (listening.value) return t('chat.recordingPlaceholder')
-  return t('chat.placeholder')
-})
-
-const speechTip = computed(() => {
-  if (voiceRemaining.value === 0) return t('chat.voiceUsedUp')
-  if (!speechSupported.value) return t('chat.speechUnsupported')
-  if (transcribing.value) return t('chat.recognizingShort')
-  if (listening.value) return t('chat.stopAndTranscribe')
-  return t('chat.voiceInput')
-})
-
-const speechAriaLabel = computed(() => {
-  if (transcribing.value) return t('chat.recognizingAria')
-  if (listening.value) return t('chat.stopVoiceAria')
-  return t('chat.voiceAria')
+watch(settingsOpen, (open) => {
+  if (!isMobile.value) return
+  document.body.style.overflow = open ? 'hidden' : ''
 })
 
 const newSessionLabel = computed(() => {
   if (sessionRemaining.value == null) return t('chat.newSession')
   return t('chat.newSessionRemaining', { n: sessionRemaining.value })
-})
-
-const voiceButtonLabel = computed(() => {
-  if (voiceRemaining.value == null) return t('chat.voiceInput')
-  return t('chat.voiceRemaining', { n: voiceRemaining.value })
 })
 
 function modelLabel(m) {
@@ -428,8 +349,6 @@ async function loadQuota() {
   try {
     const data = await api.chatQuota()
     sessionRemaining.value = Number(data?.remaining_sessions ?? 0)
-    voiceRemaining.value = Number(data?.remaining_voice_inputs ?? 0)
-    ttsRemaining.value = Number(data?.remaining_tts ?? 0)
   } catch {
     /* 保留上次结果，避免暂时失败把按钮锁死 */
   }
@@ -522,7 +441,6 @@ async function loadHistory() {
 
 async function onSessionChange(id) {
   if (!id) return
-  stopSpeak()
   setSessionId(id)
   sessionId.value = id
   await loadHistory()
@@ -530,8 +448,6 @@ async function onSessionChange(id) {
 
 function resetSession() {
   if (sessionRemaining.value === 0) return
-  stopSpeech({ commit: false })
-  stopSpeak()
   sessionId.value = newSessionId()
   messages.value = []
   ElMessage.success(t('chat.newSessionStarted'))
@@ -547,7 +463,7 @@ async function scrollBottom() {
 function onKeydown(e) {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
-    if (!listening.value && !transcribing.value) ask()
+    ask()
   }
 }
 
@@ -558,7 +474,7 @@ function canFeedback(m, idx) {
 }
 
 function showActions(m, idx) {
-  return canSpeak(m, idx) || canFeedback(m, idx)
+  return canFeedback(m, idx)
 }
 
 function questionOf(idx) {
@@ -678,25 +594,6 @@ async function setScore(m, score) {
   }
 }
 
-function canSpeak(m, idx) {
-  if (m.role !== 'assistant') return false
-  const text = (m.content || '').trim()
-  if (!text || text === EMPTY_ANSWER || text === '(空回答)') return false
-  if (asking.value && idx === messages.value.length - 1) return false
-  return true
-}
-
-function ttsButtonLabel(idx) {
-  if (speakingIdx.value === idx) return t('chat.stopSpeak')
-  if (ttsRemaining.value === 0) return t('chat.ttsUsedUp')
-  return t('chat.speakAnswer')
-}
-
-async function speak(idx, text) {
-  await toggleSpeak(idx, text)
-  await loadQuota()
-}
-
 async function ask() {
   const q = query.value.trim()
   if (!q || !kbId.value || asking.value) return
@@ -704,7 +601,6 @@ async function ask() {
     ElMessage.warning(t('chat.modelRequired'))
     return
   }
-  stopSpeak()
 
   messages.value.push({ role: 'user', content: q, relevant_doc_ids: [] })
   query.value = ''
@@ -792,11 +688,54 @@ async function ask() {
 onMounted(async () => {
   await Promise.all([loadKbs(), loadQuota(), loadModels()])
 })
+
+onUnmounted(() => {
+  document.body.style.overflow = ''
+})
 </script>
 
 <style scoped>
+.chat-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.chat-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-main-col {
+  min-width: 0;
+}
+
 .side {
   min-height: 560px;
+}
+
+.side-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-weight: 650;
+  color: var(--app-heading);
+}
+
+.settings-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 23, 42, 0.48);
 }
 
 .session-hint {
@@ -923,17 +862,6 @@ onMounted(async () => {
 .relevance-select {
   width: 320px;
   max-width: 100%;
-}
-
-.tts-btn {
-  margin-left: -8px;
-  color: var(--app-muted);
-  padding: 0 8px;
-  height: 28px;
-}
-
-.tts-btn :deep(.el-icon) {
-  margin-right: 4px;
 }
 
 .sources {
@@ -1073,64 +1001,89 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
-.speech-btn-wrap {
-  display: inline-flex;
-}
-
-.speech-btn.is-listening {
-  animation: speech-pulse 1.2s ease-in-out infinite;
-}
-
-.speech-live {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 22px;
-  font-size: 13px;
-  color: var(--app-danger);
-  line-height: 1.4;
-}
-
-.speech-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #ef4444;
-  flex-shrink: 0;
-  animation: speech-dot 1s ease-in-out infinite;
-}
-
-.speech-live-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.speech-live-hint {
-  color: var(--app-muted-2);
-  font-size: 12px;
-  flex-shrink: 0;
-}
-
-@keyframes speech-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45);
+@media (max-width: 767px) {
+  .chat-page {
+    height: calc(100dvh - 56px - env(safe-area-inset-top) - 20px);
   }
-  50% {
-    box-shadow: 0 0 0 7px rgba(239, 68, 68, 0);
-  }
-}
 
-@keyframes speech-dot {
-  0%,
-  100% {
-    opacity: 1;
+  .chat-body {
+    flex: 1;
+    min-height: 0;
+    margin: 0 !important;
+    display: flex !important;
+    flex-direction: column;
+    flex-wrap: nowrap !important;
   }
-  50% {
-    opacity: 0.35;
+
+  .chat-body :deep(.el-col) {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  .chat-body :deep(.el-col:first-child) {
+    display: contents;
+  }
+
+  .chat-main-col {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    min-height: 0;
+  }
+
+  .side {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 0;
+    z-index: 50;
+    min-height: 0;
+    max-height: min(80dvh, 640px);
+    overflow: auto;
+    transform: translateY(calc(100% + 16px));
+    transition: transform var(--motion) var(--ease-glass);
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+
+  .side.is-open {
+    transform: translateY(0);
+  }
+
+  .chat-panel {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+
+  .chat-bubble {
+    max-width: 100%;
+  }
+
+  .messages {
+    padding: 12px;
+  }
+
+  .composer {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .composer-actions {
+    width: 100%;
+  }
+
+  .composer-actions :deep(.el-button) {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .relevance-select {
+    width: 100%;
   }
 }
 </style>

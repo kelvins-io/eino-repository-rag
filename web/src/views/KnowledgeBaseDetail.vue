@@ -37,7 +37,7 @@
     </div>
 
     <el-row :gutter="16">
-      <el-col :span="5">
+      <el-col :xs="24" :sm="24" :md="5">
         <div class="panel tree-panel">
           <div class="panel-title">
             <span>{{ t('kbDetail.tree') }}</span>
@@ -69,7 +69,7 @@
         </div>
       </el-col>
 
-      <el-col :span="19">
+      <el-col :xs="24" :sm="24" :md="19">
         <div class="panel">
           <div class="panel-title">
             <span>
@@ -121,9 +121,9 @@
             @selection-change="onSelectionChange"
           >
             <el-table-column type="selection" width="48" />
-            <el-table-column prop="id" label="ID" width="70" />
+            <el-table-column v-if="!isMobile" prop="id" label="ID" width="70" />
             <el-table-column prop="file_name" :label="t('kbDetail.fileName')" min-width="140" show-overflow-tooltip />
-            <el-table-column :label="t('kbDetail.uploader')" width="120" show-overflow-tooltip>
+            <el-table-column v-if="!isMobile" :label="t('kbDetail.uploader')" width="120" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.username || row.user_id || '-' }}
               </template>
@@ -135,75 +135,90 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="t('kbDetail.chunks')" width="90">
+            <el-table-column v-if="!isMobile" :label="t('kbDetail.chunks')" width="90">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openChunks(row)">{{ row.chunk_count }}</el-button>
               </template>
             </el-table-column>
-            <el-table-column :label="t('kbDetail.recall')" width="90">
+            <el-table-column v-if="!isMobile" :label="t('kbDetail.recall')" width="90">
               <template #default="{ row }">
                 <span :title="recallTitle(row)">{{ formatRecall(row.recall) }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="t('kbDetail.citedCount')" width="100">
+            <el-table-column v-if="!isMobile" :label="t('kbDetail.citedCount')" width="100">
               <template #default="{ row }">
                 <span :title="t('kbDetail.citedHint')">{{ row.cited_count ?? 0 }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="t('kbDetail.citedChunks')" min-width="180" show-overflow-tooltip>
+            <el-table-column v-if="!isMobile" :label="t('kbDetail.citedChunks')" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ formatChunkRanks(row.cited_chunks) }}
               </template>
             </el-table-column>
-            <el-table-column :label="t('kbDetail.lastIndexed')" width="170">
+            <el-table-column v-if="!isMobile" :label="t('kbDetail.lastIndexed')" width="170">
               <template #default="{ row }">{{ formatTime(row.last_indexed_at) }}</template>
             </el-table-column>
-            <el-table-column prop="file_size" :label="t('kbDetail.size')" width="90">
+            <el-table-column v-if="!isMobile" prop="file_size" :label="t('kbDetail.size')" width="90">
               <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
             </el-table-column>
-            <el-table-column :label="t('kbDetail.updatedAt')" width="170">
+            <el-table-column v-if="!isMobile" :label="t('kbDetail.updatedAt')" width="170">
               <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
             </el-table-column>
-            <el-table-column :label="t('common.createdAt')" width="170">
+            <el-table-column v-if="!isMobile" :label="t('common.createdAt')" width="170">
               <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
             </el-table-column>
-            <el-table-column :label="t('common.actions')" width="420" fixed="right">
+            <el-table-column :label="t('common.actions')" :width="isMobile ? 88 : 420" :fixed="isMobile ? false : 'right'">
               <template #default="{ row }">
-                <el-button link type="primary" @click="showDoc(row)">{{ t('kbDetail.detail') }}</el-button>
-                <el-tooltip
-                  :disabled="canReindex(row)"
-                  :content="reindexDisabledReason(row)"
-                  placement="top"
-                >
-                  <span class="inline-action">
-                    <el-button
-                      link
-                      type="primary"
-                      :disabled="!canReindex(row)"
-                      @click="onReindexOne(row)"
-                    >
-                      {{ t('kbDetail.reindex') }}
-                    </el-button>
-                  </span>
-                </el-tooltip>
-                <el-tooltip
-                  :disabled="canSync(row)"
-                  :content="syncDisabledReason(row)"
-                  placement="top"
-                >
-                  <span class="inline-action">
-                    <el-button
-                      link
-                      type="primary"
-                      :disabled="!canSync(row)"
-                      @click="onSyncOne(row)"
-                    >
-                      {{ t('kbDetail.syncNow') }}
-                    </el-button>
-                  </span>
-                </el-tooltip>
-                <el-button link type="primary" @click="openIndexHistory(row)">{{ t('kbDetail.indexHistory') }}</el-button>
-                <el-button link type="danger" @click="onDeleteOne(row)">{{ t('common.delete') }}</el-button>
+                <el-dropdown v-if="isMobile" trigger="click">
+                  <el-button link type="primary">{{ t('common.actions') }}</el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item @click="showDoc(row)">{{ t('kbDetail.detail') }}</el-dropdown-item>
+                      <el-dropdown-item :disabled="!canReindex(row)" @click="onReindexOne(row)">{{ t('kbDetail.reindex') }}</el-dropdown-item>
+                      <el-dropdown-item :disabled="!canSync(row)" @click="onSyncOne(row)">{{ t('kbDetail.syncNow') }}</el-dropdown-item>
+                      <el-dropdown-item @click="openIndexHistory(row)">{{ t('kbDetail.indexHistory') }}</el-dropdown-item>
+                      <el-dropdown-item @click="openChunks(row)">{{ t('kbDetail.chunks') }}</el-dropdown-item>
+                      <el-dropdown-item divided @click="onDeleteOne(row)">{{ t('common.delete') }}</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <template v-else>
+                  <el-button link type="primary" @click="showDoc(row)">{{ t('kbDetail.detail') }}</el-button>
+                  <el-tooltip
+                    :disabled="canReindex(row)"
+                    :content="reindexDisabledReason(row)"
+                    placement="top"
+                  >
+                    <span class="inline-action">
+                      <el-button
+                        link
+                        type="primary"
+                        :disabled="!canReindex(row)"
+                        @click="onReindexOne(row)"
+                      >
+                        {{ t('kbDetail.reindex') }}
+                      </el-button>
+                    </span>
+                  </el-tooltip>
+                  <el-tooltip
+                    :disabled="canSync(row)"
+                    :content="syncDisabledReason(row)"
+                    placement="top"
+                  >
+                    <span class="inline-action">
+                      <el-button
+                        link
+                        type="primary"
+                        :disabled="!canSync(row)"
+                        @click="onSyncOne(row)"
+                      >
+                        {{ t('kbDetail.syncNow') }}
+                      </el-button>
+                    </span>
+                  </el-tooltip>
+                  <el-button link type="primary" @click="openIndexHistory(row)">{{ t('kbDetail.indexHistory') }}</el-button>
+                  <el-button link type="danger" @click="onDeleteOne(row)">{{ t('common.delete') }}</el-button>
+                </template>
               </template>
             </el-table-column>
           </el-table>
@@ -224,7 +239,7 @@
     </el-row>
 
     <!-- 目录弹窗 -->
-    <el-dialog v-model="dirVisible" :title="dirEditing ? t('kbDetail.editDir') : t('kbDetail.newDir')" width="440px">
+    <el-dialog v-model="dirVisible" :title="dirEditing ? t('kbDetail.editDir') : t('kbDetail.newDir')" width="440px" class="mobile-dialog">
       <el-form :model="dirForm" label-width="110px">
         <el-form-item :label="t('common.name')" required>
           <el-input v-model="dirForm.name" />
@@ -243,7 +258,7 @@
     </el-dialog>
 
     <!-- 导入弹窗 -->
-    <el-dialog v-model="importVisible" :title="t('kbDetail.importTitle')" width="560px">
+    <el-dialog v-model="importVisible" :title="t('kbDetail.importTitle')" width="560px" class="mobile-dialog">
       <el-form label-width="140px">
         <el-form-item :label="t('kbDetail.targetDir')">
           <el-tree-select
@@ -304,7 +319,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="linkVisible" :title="t('kbDetail.linkTitle')" width="720px">
+    <el-dialog v-model="linkVisible" :title="t('kbDetail.linkTitle')" width="720px" class="mobile-dialog">
       <el-form label-width="140px">
         <el-form-item :label="t('kbDetail.targetDir')">
           <el-tree-select
@@ -407,7 +422,7 @@
       </template>
     </el-drawer>
 
-    <el-dialog v-model="chunkVisible" :title="chunkTitle" width="760px">
+    <el-dialog v-model="chunkVisible" :title="chunkTitle" width="760px" class="mobile-dialog">
       <el-table v-loading="chunkLoading" :data="chunkPage" max-height="480" :empty-text="t('kbDetail.noChunks')">
         <el-table-column prop="chunk_index" :label="t('kbDetail.chunkIndex')" width="100" />
         <el-table-column :label="t('kbDetail.chunkContent')" min-width="480">
@@ -456,6 +471,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Link, Plus, Refresh, Upload, UploadFilled } from '@element-plus/icons-vue'
+import { useIsMobile } from '@/composables/useBreakpoint'
 import { api } from '@/api'
 import { FALLBACK_IMPORT_EXTENSIONS, parseDocumentLink, validateDocumentLinks } from '@/utils/documentLink'
 import {
@@ -467,6 +483,7 @@ import {
 } from '@/utils/helpers'
 
 const { t } = useI18n()
+const isMobile = useIsMobile()
 const route = useRoute()
 const kbId = computed(() => Number(route.params.id))
 
@@ -1063,6 +1080,8 @@ onMounted(refreshAll)
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -1077,6 +1096,8 @@ onMounted(refreshAll)
 .doc-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -1205,5 +1226,35 @@ onMounted(refreshAll)
 
 .link-row .el-button {
   flex: none;
+}
+
+@media (max-width: 767px) {
+  .tree-panel {
+    min-height: 0;
+    max-height: 280px;
+    overflow: auto;
+    margin-bottom: 12px;
+  }
+
+  .tree-ops {
+    opacity: 1;
+  }
+
+  .panel-title {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pager {
+    justify-content: center;
+  }
+
+  .link-row {
+    flex-wrap: wrap;
+  }
+
+  .link-row .el-input:first-child {
+    width: 100%;
+  }
 }
 </style>

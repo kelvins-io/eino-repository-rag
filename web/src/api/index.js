@@ -219,42 +219,6 @@ export const api = {
   uploadLimits: () => http.get('/api/v1/system/upload-limits'),
   chatQuota: () => http.get('/api/v1/chat/quota'),
   listChatModels: () => http.get('/api/v1/chat/models'),
-  transcribeSpeech: (file, { prompt, language } = {}) => {
-    const formData = new FormData()
-    formData.append('file', file)
-    if (prompt) formData.append('prompt', prompt)
-    if (language) formData.append('language', language)
-    return http.post('/api/v1/chat/transcribe', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120000,
-    })
-  },
-  synthesizeSpeech: async (text) => {
-    const base = getApiBase()
-    const token = getToken()
-    const headers = { 'Content-Type': 'application/json' }
-    if (token) headers.Authorization = `Bearer ${token}`
-    const res = await fetch(`${base}/api/v1/chat/speech`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ text }),
-    })
-    if (!res.ok) {
-      let msg = t('api.ttsFailed', { status: res.status })
-      try {
-        const body = await res.json()
-        if (body?.message) msg = body.message
-      } catch {
-        /* ignore */
-      }
-      if (shouldForceLogout(res.status, msg)) {
-        redirectToLogin()
-      }
-      ElMessage.error(msg)
-      throw new Error(msg)
-    }
-    return res.blob()
-  },
 
   // 问答（SSE 流式）
   chatQueryStream,

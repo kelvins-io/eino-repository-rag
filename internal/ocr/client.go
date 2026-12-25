@@ -30,7 +30,7 @@ var (
 	reMiscTag = regexp.MustCompile(`<\|[^|>]+\|>`)
 )
 
-// Client OpenAI 兼容 /chat/completions 视觉 OCR（如 SiliconFlow DeepSeek-OCR）
+// Client OpenAI 兼容 /chat/completions 视觉 OCR（如 SiliconFlow PaddleOCR-VL-1.5）
 type Client struct {
 	cfg  config.OCRConfig
 	http *http.Client
@@ -139,7 +139,7 @@ func (c *Client) recognizeFile(ctx context.Context, path, mimeHint string) (stri
 	dataURL := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 	prompt := strings.TrimSpace(c.cfg.Prompt)
 	if prompt == "" {
-		prompt = "Free OCR."
+		prompt = "OCR:"
 	}
 	maxTokens := c.cfg.MaxTokens
 	if maxTokens <= 0 {

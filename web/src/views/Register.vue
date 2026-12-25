@@ -1,5 +1,5 @@
 <template>
-  <div class="auth-page">
+  <div class="auth-page" :style="authPageStyle">
     <div class="auth-tools">
       <ThemeSwitch />
       <LanguageSwitch />
@@ -69,6 +69,8 @@ import { setAuth } from '@/utils/auth'
 import { tenantIdFromQuery } from '@/utils/helpers'
 
 const { t } = useI18n()
+
+const authPageStyle = { '--auth-bg': `url("${import.meta.env.BASE_URL}auth-bg.jpg")` }
 
 const router = useRouter()
 const route = useRoute()
@@ -141,7 +143,14 @@ async function onSubmit() {
   padding: 24px;
   position: relative;
   color: var(--text);
-  background: transparent;
+  background-color: #0b1020;
+  background-image:
+    linear-gradient(180deg, rgba(6, 11, 26, 0.24), rgba(6, 11, 26, 0.46)),
+    var(--auth-bg);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+  background-attachment: fixed;
 }
 
 .auth-card {
@@ -203,12 +212,13 @@ async function onSubmit() {
 
 .contact {
   font-size: 13px;
-  color: var(--muted);
+  color: rgba(255, 255, 255, 0.82);
   text-decoration: none;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
 }
 
 .contact:hover {
-  color: var(--brand);
+  color: #fff;
 }
 
 .auth-tools {
@@ -225,5 +235,34 @@ async function onSubmit() {
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-stroke);
   box-shadow: var(--glass-edge), var(--glass-shadow);
+}
+
+@media (max-width: 767px) {
+  .auth-page {
+    min-height: 100dvh;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+    background-attachment: scroll;
+  }
+
+  .auth-card {
+    width: 100%;
+    max-width: none;
+    padding: 20px 16px 16px;
+  }
+
+  .auth-tools {
+    position: static;
+    align-self: flex-end;
+    margin-bottom: 12px;
+  }
+
+  .auth-links {
+    position: static;
+    width: 100%;
+    margin-top: 24px;
+  }
 }
 </style>

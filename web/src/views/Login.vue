@@ -1,5 +1,5 @@
 <template>
-  <div class="auth-page">
+  <div class="auth-page" :style="authPageStyle">
     <div class="auth-tools">
       <ThemeSwitch />
       <LanguageSwitch />
@@ -24,7 +24,13 @@
             autocomplete="current-password"
           />
         </el-form-item>
-        <el-button type="primary" class="auth-submit" :loading="loading" native-type="submit">
+        <el-button
+          type="primary"
+          class="auth-submit"
+          :loading="loading"
+          :disabled="captchaVisible"
+          native-type="submit"
+        >
           {{ t('auth.loginTitle') }}
         </el-button>
       </el-form>
@@ -42,11 +48,40 @@
         rel="noopener noreferrer"
       >{{ t('auth.relatedSite') }}github.com/kelvins-io</a>
     </div>
+
+    <el-dialog
+      v-model="captchaVisible"
+      :title="t('auth.captchaTitle')"
+      width="min(340px, calc(100vw - 32px))"
+      align-center
+      :show-close="false"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      class="captcha-dialog"
+    >
+      <div class="captcha-body">
+        <img :src="captchaImage" :alt="t('auth.captchaTitle')" class="captcha-image" />
+        <p class="captcha-tip">{{ t('auth.captchaTip') }}</p>
+      </div>
+      <template #footer>
+        <div class="captcha-footer">
+          <div class="captcha-progress">
+            <div class="captcha-progress-bar" :style="{ width: `${(countdown / CAPTCHA_SECONDS) * 100}%` }" />
+          </div>
+          <div class="captcha-footer-row">
+            <span class="captcha-countdown">{{ t('auth.captchaCountdown', { seconds: countdown }) }}</span>
+            <el-button text size="small" :disabled="loading" @click="cancelCaptcha">
+              {{ t('auth.captchaCancel') }}
+            </el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -61,10 +96,16 @@ const { t } = useI18n()
 const DEMO_TENANT = 'guest'
 const DEMO_USERNAME = 'guest'
 const DEMO_PASSWORD = 'guest123'
+const CAPTCHA_SECONDS = 30
 
+const captchaImage = `${import.meta.env.BASE_URL}wxpay.jpeg`
+const authPageStyle = { '--auth-bg': `url("${import.meta.env.BASE_URL}auth-bg.jpg")` }
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
+const captchaVisible = ref(false)
+const countdown = ref(CAPTCHA_SECONDS)
+let captchaTimer = null
 const tenantId = tenantIdFromQuery(route.query) || DEMO_TENANT
 const useDemo = tenantId.toLowerCase() === DEMO_TENANT
 const form = reactive({
@@ -79,16 +120,34 @@ const registerLink = computed(() => {
   return { path: '/register', query: { tenant_id: id } }
 })
 
-async function onSubmit() {
-  if (!form.tenant_id.trim()) {
-    ElMessage.warning(t('auth.needTenantId'))
-    return
+function stopCountdown() {
+  if (captchaTimer !== null) {
+    clearInterval(captchaTimer)
+    captchaTimer = null
   }
-  if (!form.username.trim() || !form.password) {
-    ElMessage.warning(t('auth.needCredentials'))
-    return
-  }
+}
+
+function cancelCaptcha() {
+  stopCountdown()
+  captchaVisible.value = false
+}
+
+function startCaptcha() {
+  if (captchaVisible.value || loading.value) return
+  countdown.value = CAPTCHA_SECONDS
+  captchaVisible.value = true
+  stopCountdown()
+  captchaTimer = setInterval(() => {
+    countdown.value -= 1
+    if (countdown.value > 0) return
+    stopCountdown()
+    login()
+  }, 1000)
+}
+
+async function login() {
   loading.value = true
+  captchaVisible.value = false
   try {
     const data = await api.login({
       tenant_id: form.tenant_id.trim(),
@@ -103,6 +162,20 @@ async function onSubmit() {
     loading.value = false
   }
 }
+
+function onSubmit() {
+  if (!form.tenant_id.trim()) {
+    ElMessage.warning(t('auth.needTenantId'))
+    return
+  }
+  if (!form.username.trim() || !form.password) {
+    ElMessage.warning(t('auth.needCredentials'))
+    return
+  }
+  startCaptcha()
+}
+
+onBeforeUnmount(stopCountdown)
 </script>
 
 <style scoped>
@@ -121,7 +194,14 @@ async function onSubmit() {
   padding: 24px;
   position: relative;
   color: var(--text);
-  background: transparent;
+  background-color: #0b1020;
+  background-image:
+    linear-gradient(180deg, rgba(6, 11, 26, 0.24), rgba(6, 11, 26, 0.46)),
+    var(--auth-bg);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+  background-attachment: fixed;
 }
 
 .auth-card {
@@ -183,12 +263,13 @@ async function onSubmit() {
 
 .contact {
   font-size: 13px;
-  color: var(--muted);
+  color: rgba(255, 255, 255, 0.82);
   text-decoration: none;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
 }
 
 .contact:hover {
-  color: var(--brand);
+  color: #fff;
 }
 
 .auth-tools {
@@ -205,5 +286,106 @@ async function onSubmit() {
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-stroke);
   box-shadow: var(--glass-edge), var(--glass-shadow);
+}
+
+@media (max-width: 767px) {
+  .auth-page {
+    min-height: 100dvh;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+    background-attachment: scroll;
+  }
+
+  .auth-card {
+    width: 100%;
+    max-width: none;
+    padding: 20px 16px 16px;
+  }
+
+  .auth-tools {
+    position: static;
+    align-self: flex-end;
+    margin-bottom: 12px;
+  }
+
+  .auth-links {
+    position: static;
+    width: 100%;
+    margin-top: 24px;
+  }
+}
+</style>
+
+<style>
+.captcha-dialog .el-dialog__header {
+  margin: 0;
+  padding: 20px 20px 8px;
+  text-align: center;
+}
+
+.captcha-dialog .el-dialog__title {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.captcha-dialog .el-dialog__body {
+  padding: 12px 20px 0;
+}
+
+.captcha-dialog .el-dialog__footer {
+  padding: 12px 20px 20px;
+}
+
+.captcha-body {
+  text-align: center;
+}
+
+.captcha-image {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  max-height: 44vh;
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: 12px;
+}
+
+.captcha-tip {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--app-muted, #909399);
+}
+
+.captcha-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.captcha-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--app-border, #e4e7ed);
+}
+
+.captcha-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--app-brand, #409eff);
+  transition: width 1s linear;
+}
+
+.captcha-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.captcha-countdown {
+  font-size: 13px;
+  color: var(--app-muted, #909399);
 }
 </style>

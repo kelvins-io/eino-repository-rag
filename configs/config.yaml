@@ -146,14 +146,14 @@ rag:
   # 引用后校验：清洗越界 [n]；可选仅保留被引用的 sources
   citation_validate_enabled: true
   citation_filter_sources: false
-  # 扫描 PDF / 图片 OCR：SiliconFlow 兼容 Vision 模型（DeepSeek-OCR）
+  # 扫描 PDF / 图片 OCR：SiliconFlow 兼容 Vision 模型（PaddleOCR-VL-1.5，百度飞桨开源）
   # api_key / base_url 为空时回退 embedding 配置
   ocr:
     enabled: true
     api_key: ""
     base_url: "https://api.siliconflow.cn/v1"
-    model: "deepseek-ai/DeepSeek-OCR"
-    prompt: "Free OCR."
+    model: "PaddlePaddle/PaddleOCR-VL-1.5"
+    prompt: "OCR:"
     timeout_seconds: 120
     max_tokens: 4096
 
@@ -166,30 +166,6 @@ rerank:
   base_url: "https://api.siliconflow.cn/v1"
   top_n: 5
   timeout_seconds: 60
-
-# 语音输入：OpenAI 兼容 /audio/transcriptions（SiliconFlow SenseVoice）
-# api_key / base_url 为空时回退 embedding 配置
-asr:
-  enabled: true
-  api_key: ""
-  model: "FunAudioLLM/SenseVoiceSmall"
-  base_url: "https://api.siliconflow.cn/v1"
-  language: "zh"
-  prompt: "知识库问答"
-  timeout_seconds: 60
-  max_audio_mb: 8
-
-# 问答朗读：OpenAI 兼容 /audio/speech（SiliconFlow CosyVoice）
-# api_key / base_url 为空时回退 asr / embedding 配置
-tts:
-  enabled: true
-  api_key: ""
-  model: "FunAudioLLM/CosyVoice2-0.5B"
-#  voice 可更换为 bella、alex、anna
-  voice: "anna"
-  base_url: "https://api.siliconflow.cn/v1"
-  timeout_seconds: 60
-  max_chars: 4000
 
 memory:
   short_term_ttl_minutes: 60

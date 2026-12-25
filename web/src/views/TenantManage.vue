@@ -51,27 +51,7 @@
             <el-input-number v-model="row.max_turns" :min="1" :max="1000000" size="small" controls-position="right" />
           </template>
         </el-table-column>
-        <el-table-column :label="t('tenantManage.maxVoice')" width="160">
-          <template #default="{ row }">
-            <el-input-number v-model="row.max_voice_inputs" :min="1" :max="1000000" size="small" controls-position="right" />
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('tenantManage.todayVoice')" width="170">
-          <template #default="{ row }">
-            <span :class="{ 'usage-over': overLimit(row.today_voice_inputs, row.max_voice_inputs) }">{{ row.today_voice_inputs ?? 0 }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('tenantManage.maxTts')" width="160">
-          <template #default="{ row }">
-            <el-input-number v-model="row.max_tts" :min="1" :max="1000000" size="small" controls-position="right" />
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('tenantManage.todayTts')" width="170">
-          <template #default="{ row }">
-            <span :class="{ 'usage-over': overLimit(row.today_tts_count, row.max_tts) }">{{ row.today_tts_count ?? 0 }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('common.actions')" width="90" fixed="right">
+        <el-table-column :label="t('common.actions')" width="90" :fixed="isMobile ? false : 'right'">
           <template #default="{ row }">
             <el-button link type="primary" :loading="saving === row.code" @click="saveLimits(row)">{{ t('common.save') }}</el-button>
           </template>
@@ -97,10 +77,12 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import { useIsMobile } from '@/composables/useBreakpoint'
 import { api } from '@/api'
 import { formatTime } from '@/utils/helpers'
 
 const { t } = useI18n()
+const isMobile = useIsMobile()
 
 const loading = ref(false)
 const list = ref([])
@@ -140,8 +122,6 @@ async function saveLimits(row) {
   const maxFileSizeMB = Number(row.max_file_size_mb)
   const maxSessions = Number(row.max_sessions)
   const maxTurns = Number(row.max_turns)
-  const maxVoiceInputs = Number(row.max_voice_inputs)
-  const maxTTS = Number(row.max_tts)
   if (!Number.isInteger(maxFiles) || maxFiles < 1) {
     ElMessage.warning(t('tenantManage.minFiles'))
     return
@@ -158,14 +138,6 @@ async function saveLimits(row) {
     ElMessage.warning(t('tenantManage.minTurns'))
     return
   }
-  if (!Number.isInteger(maxVoiceInputs) || maxVoiceInputs < 1) {
-    ElMessage.warning(t('tenantManage.minVoice'))
-    return
-  }
-  if (!Number.isInteger(maxTTS) || maxTTS < 1) {
-    ElMessage.warning(t('tenantManage.minTts'))
-    return
-  }
   saving.value = row.code
   try {
     await api.updateTenantLimits({
@@ -174,8 +146,6 @@ async function saveLimits(row) {
       max_file_size_mb: maxFileSizeMB,
       max_sessions: maxSessions,
       max_turns: maxTurns,
-      max_voice_inputs: maxVoiceInputs,
-      max_tts: maxTTS,
     })
     ElMessage.success(t('common.saved'))
   } catch {
@@ -214,5 +184,11 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+@media (max-width: 767px) {
+  .pager {
+    justify-content: center;
+  }
 }
 </style>

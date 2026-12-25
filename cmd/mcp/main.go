@@ -98,7 +98,6 @@ func main() {
 	defer queueCancel()
 
 	svc := service.NewKnowledgeService(docRepo, kbRepo, dirRepo, msgRepo, userRepo, tenantRepo, memMgr, pipeline)
-	svc.SetSpeechUsage(repository.NewSpeechUsageRepo(db))
 	svc.SetRedis(rdb)
 	svc.SetSyncConfig(cfg.Sync)
 	retrievalRepo := repository.NewRetrievalRepo(db)

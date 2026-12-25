@@ -34,7 +34,7 @@ func (h *handlers) registerChat(s *server.MCPServer) {
 	), h.agentAsk)
 
 	s.AddTool(mcpsdk.NewTool("chat_quota",
-		mcpsdk.WithDescription("查看当前租户问答/语音配额"),
+		mcpsdk.WithDescription("查看当前租户问答配额"),
 	), h.chatQuota)
 
 	s.AddTool(mcpsdk.NewTool("list_sessions",

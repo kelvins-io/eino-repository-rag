@@ -155,6 +155,7 @@ body,
   color: var(--app-text);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  overflow-x: hidden;
 }
 
 html {
@@ -588,5 +589,120 @@ html.dark .el-table--striped .el-table__body tr.el-table__row--striped td.el-tab
   .account {
     transition: none !important;
     transform: none !important;
+  }
+}
+
+.nav-drawer.el-drawer {
+  background: var(--glass-sheen) !important;
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.nav-drawer .el-drawer__body {
+  padding: 0;
+  height: 100%;
+}
+
+@media (max-width: 767px) {
+  html {
+    background-attachment: scroll;
+  }
+
+  .page-header {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .page-header h2 {
+    font-size: 20px;
+  }
+
+  .panel {
+    padding: 12px;
+    overflow-x: auto;
+  }
+
+  .el-button:not(.is-link):not(.is-text) {
+    min-height: 44px;
+  }
+
+  .el-input__inner,
+  .el-textarea__inner,
+  .el-select__wrapper,
+  .el-select__selected-item {
+    font-size: 16px !important;
+  }
+
+  .el-form-item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .el-form-item__label {
+    width: auto !important;
+    justify-content: flex-start;
+    text-align: left !important;
+    height: auto;
+    line-height: 1.4;
+    margin-bottom: 6px;
+  }
+
+  .el-form-item__content {
+    margin-left: 0 !important;
+    width: 100%;
+  }
+
+  .el-dialog {
+    width: calc(100vw - 24px) !important;
+    max-width: 100%;
+    margin: 12px auto !important;
+  }
+
+  .el-dialog__footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .el-overlay-dialog {
+    display: flex;
+    align-items: flex-start;
+    overflow: auto;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+
+  .el-drawer.rtl,
+  .el-drawer.ltr {
+    width: min(100%, 100vw) !important;
+  }
+
+  .el-pagination {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 8px;
+  }
+
+  .el-pagination__sizes,
+  .el-pagination__jump {
+    display: none !important;
+  }
+
+  .el-message {
+    width: calc(100vw - 24px);
+    max-width: 420px;
+  }
+
+  .el-message-box {
+    width: calc(100vw - 24px) !important;
+    max-width: 420px;
+  }
+
+  .el-radio-group {
+    display: flex;
+    flex-wrap: wrap;
   }
 }

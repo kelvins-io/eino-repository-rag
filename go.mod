@@ -1,6 +1,6 @@
 module github.com/kelvins-io/eino-repository-rag
 
-go 1.26.3
+go 1.26.4
 
 require (
 	github.com/Detective-XH/gopdf v0.8.7
@@ -22,6 +22,7 @@ require (
 	github.com/milvus-io/milvus/client/v2 v2.6.5
 	github.com/minio/minio-go/v7 v7.0.95
 	github.com/redis/go-redis/v9 v9.22.0
+	github.com/timzifer/cera v0.1.0
 	github.com/xuri/excelize/v2 v2.11.0
 	go.uber.org/zap v1.28.0
 	golang.org/x/crypto v0.57.0
@@ -33,6 +34,7 @@ require (
 )
 
 require (
+	github.com/ajroetker/go-highway v0.0.12 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
@@ -59,10 +61,16 @@ require (
 	github.com/gabriel-vasile/mimetype v1.4.15 // indirect
 	github.com/getsentry/sentry-go v0.49.0 // indirect
 	github.com/gin-contrib/sse v1.1.2 // indirect
+	github.com/go-images/jpeg v0.2.0 // indirect
+	github.com/go-images/jpeg2000 v0.13.2 // indirect
 	github.com/go-ini/ini v1.67.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
+	github.com/go-opentype/fonts v0.10.0 // indirect
+	github.com/go-opentype/opentype v0.13.0 // indirect
+	github.com/go-pdfkit/pdffont v0.3.1 // indirect
+	github.com/go-pdfkit/reader v0.6.0 // indirect
 	github.com/go-playground/locales v0.14.1 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-playground/validator/v10 v10.30.5 // indirect
@@ -124,10 +132,12 @@ require (
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
 	github.com/spf13/cast v1.7.1 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
+	github.com/tannevaled/gobig2 v0.2.0 // indirect
 	github.com/tidwall/gjson v1.19.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/tiendc/go-deepcopy v1.7.2 // indirect
+	github.com/timzifer/stilus v0.7.1-0.20261004051204-eaa0881d5596 // indirect
 	github.com/tinylib/msgp v1.3.0 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect

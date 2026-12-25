@@ -14,10 +14,10 @@
   - 平台管理员（`default` / `admin`）可创建租户、查看配额、调整限额
   - 各租户 `admin` 可开关本租户用户登录
   - 登录/注册页支持 `?tenant_id=` 预填租户 ID，缺省为 `guest`（平台管理员仍使用租户 `default`）
-- **租户配额**：文件总数 / 单文件大小 / 每日新建会话 / 单会话轮次 / 每日语音输入 / 每日 TTS（默认均为 5）
+- **租户配额**：文件总数 / 单文件大小 / 每日新建会话 / 单会话轮次（默认均为 5）
 - **文档导入**：本地上传 `POST /api/v1/documents/import`（可按文件填 `title` / `source`）；链接导入 `POST /api/v1/documents/import-links`（异步下载后建索引）。直链路径需以支持的扩展名结尾；另支持**有道云笔记公开分享链接**（富文本/Markdown/表格转 Markdown，PDF 等附件按原文件下载）。知识库内按内容 MD5 去重；经 **Redis 索引队列**异步构建向量索引（限流、重试、崩溃回灌）；**索引成功后删除本地文件**。纯上传且无有效 `source` 的文档此后不可重新索引；带 http(s) 来源的链接文档可重新拉取再索引（失败会保留源文件以便重试）
 - **链接增量同步**：直链 / 有道分享支持条件拉取（ETag / Last-Modified / 内容 MD5）；Cron 定时、HMAC Webhook（`POST /api/v1/webhooks/link-sync`）与手动 `POST /api/v1/documents/sync`
-- **文档解析 / OCR**：PDF、Office（DOCX/XLSX/PPTX）、Markdown/HTML/文本/CSV/JSON、图片；扫描 PDF / 图片 / 无文字 PPTX·DOCX 调用外部 Vision OCR（如 SiliconFlow `deepseek-ai/DeepSeek-OCR`）
+- **文档解析 / OCR**：PDF、Office（DOCX/XLSX/PPTX）、Markdown/HTML/文本/CSV/JSON、图片；扫描 PDF / 图片 / 无文字 PPTX·DOCX 调用外部 Vision OCR（如 SiliconFlow `PaddlePaddle/PaddleOCR-VL-1.5`）
 - **知识库分类目录**：多知识库 + 树形目录；导入归属、列表筛选、检索过滤（含子目录）；租户内知识库共享可读
 - **向量检索**：可配置 `redis` 或 `milvus_lite`（Eino Indexer/Retriever + OpenAI 兼容 Embedding）
 - **Hybrid 检索**：稠密向量 + Redis BM25（RRF 融合）；`milvus` 模式自动维护 BM25 sidecar
@@ -30,7 +30,6 @@
 - **引用后校验**：生成完成后校验 `[n]` 是否落在 sources 内，清洗幻觉引用；对话引用片段展示并可点击打开 `source` 链接
 - **Agent / Workflow**：Eino ReAct + `knowledge_retrieve` 多步检索（`POST /api/v1/chat/agent`）；标准线性 RAG 走 `/chat/query`（均为 SSE）
 - **Rerank**：OpenAI 兼容 Cross-Encoder（如 SiliconFlow `BAAI/bge-reranker-v2-m3`）
-- **语音**：ASR 语音输入（SenseVoice / OpenAI 兼容 transcriptions）+ TTS 回答朗读（CosyVoice / OpenAI 兼容 speech）
 - **问答反馈**：对助手回答点赞/点踩/1–5 分；为用户问题标注相关文档，用于文档召回率
 - **检索可观测**：文档分块列表、索引构建历史、文档召回率（Hit@K）与引用次数
 - **Golden Eval**：JSONL 评测集 + Hit@K / Recall@K / MRR（`cmd/eval`）
@@ -70,7 +69,6 @@ HTTP API (Gin) + JWT
                → TopK →（可选）邻域扩展 → Chat Generate → citation 校验 → 回写记忆
   └─ Agent 问答 → ReAct（knowledge_retrieve 多步，同款 retrieve）→ citation 校验 → 回写记忆
   └─ 链接同步 → Cron / Webhook / 手动 sync → 条件拉取 → 变更则入索引队列
-  └─ 语音 → ASR 转写提问 / TTS 朗读回答（计入租户日配额）
 ```
 
 索引队列：`kb:index:queue`（等待） / `kb:index:active`（在途） / `kb:index:dlq`（死信） / `kb:index:lock:<doc_id>`（执行租约）。多实例共用同一个 Redis 时，同一文档靠租约互斥；只有没有有效租约的在途任务才会被搬回等待队列。持有者崩溃后，重新索引最多等待一个 `index_lock_ttl_seconds`（默认 30 秒）。`rag.index_workers` 控制并发，失败按 `index_max_retries` 重试。
@@ -226,7 +224,7 @@ agent:
 
 ### 3.6 扫描件 / 图片 OCR
 
-解析器先抽 PDF 内嵌文本；**图片页、扫描件、乱码 CJK PDF** 以及 **PNG/JPG 等图片** 调用外部 Vision OCR。无文字的 PPTX 幻灯片 / DOCX 会识别 `media` 里的图片。扫描 PDF 将**整份文件**一次提交给模型（不在本机渲染分页）。
+解析器先抽 PDF 内嵌文本；**图片页、扫描件、乱码 CJK PDF** 以及 **PNG/JPG 等图片** 调用外部 Vision OCR。无文字的 PPTX 幻灯片 / DOCX 会识别 `media` 里的图片。由于 PaddleOCR-VL-1.5 不支持直接传 PDF，扫描 PDF 会由本机纯 Go 渲染器（`internal/ocr/pdfrender.go`，基于 cera，无 CGO）**逐页渲染为 PNG**（默认 200 DPI）后分别送 OCR，再按页拼回文本。
 
 ```yaml
 rag:
@@ -234,8 +232,8 @@ rag:
     enabled: true
     api_key: ""   # 留空则复用 embedding.api_key
     base_url: "https://api.siliconflow.cn/v1"
-    model: "deepseek-ai/DeepSeek-OCR"
-    prompt: "Free OCR."
+    model: "PaddlePaddle/PaddleOCR-VL-1.5"
+    prompt: "OCR:"
     timeout_seconds: 120
     max_tokens: 4096
   index_job_timeout_minutes: 60
@@ -261,27 +259,6 @@ sync:
 1. **Cron**：进程内定时（`interval_minutes`）
 2. **Webhook**：`POST /api/v1/webhooks/link-sync`，请求头 `X-Sync-Signature: sha256=<HMAC-SHA256(body)>`
 3. **手动**：登录后 `POST /api/v1/documents/sync`（可指定文档 ID）
-
-### 3.7 语音输入 / 回答朗读（可选，默认开启）
-
-```yaml
-asr:
-  enabled: true
-  model: "FunAudioLLM/SenseVoiceSmall"
-  base_url: "https://api.siliconflow.cn/v1"
-  language: "zh"
-  max_audio_mb: 8
-  # api_key 留空则复用 embedding.api_key
-
-tts:
-  enabled: true
-  model: "FunAudioLLM/CosyVoice2-0.5B"
-  voice: "anna"          # 可换 bella、alex 等
-  max_chars: 4000
-  # api_key 留空则复用 asr / embedding
-```
-
-环境变量：`ASR_API_KEY`、`ASR_BASE_URL`、`ASR_MODEL`、`TTS_API_KEY`、`TTS_BASE_URL`、`TTS_MODEL`、`TTS_VOICE`。关闭：`asr.enabled: false` / `tts.enabled: false`。
 
 ### 4. 启动服务
 
@@ -375,7 +352,7 @@ npm run dev
 
 Docker 前端镜像（`web/Dockerfile`）构建时默认 `VITE_API_BASE=`（同源），由 nginx 反代后端，无需改 `.env.production`。子路径用构建参数 `VITE_BASE`（默认 `/`）。
 
-前端能力：登录/注册（`?tenant_id=` 预填租户 ID，未提供时默认 `guest`）、中英文界面切换、知识库 CRUD、目录树、文档导入（本地上传可填标题与来源 URL；**链接文档**支持直链与有道云笔记公开分享）/列表/删除/重新索引/分块与召回、带会话记忆的知识问答（标准 RAG / Agent，引用可点开来源）、语音输入与朗读、回答反馈、用户管理；平台管理员另有租户管理与配额配置。索引成功后源文件已清理、且无有效文档链接 `source` 的条目会禁用重新索引。平台管理员登录时需把租户 ID 改为 `default`。
+前端能力：登录/注册（`?tenant_id=` 预填租户 ID，未提供时默认 `guest`）、中英文界面切换、知识库 CRUD、目录树、文档导入（本地上传可填标题与来源 URL；**链接文档**支持直链与有道云笔记公开分享）/列表/删除/重新索引/分块与召回、带会话记忆的知识问答（标准 RAG / Agent，引用可点开来源）、回答反馈、用户管理；平台管理员另有租户管理与配额配置。索引成功后源文件已清理、且无有效文档链接 `source` 的条目会禁用重新索引。平台管理员登录时需把租户 ID 改为 `default`。
 
 ## API
 
@@ -406,7 +383,7 @@ curl -X PUT http://localhost:8090/api/v1/users/login-enabled \
 curl -X PUT http://localhost:8090/api/v1/tenants/limits \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{"code":"acme","max_files":20,"max_file_size_mb":50,"max_sessions":20,"max_turns":30,"max_voice_inputs":20,"max_tts":20}'
+  -d '{"code":"acme","max_files":20,"max_file_size_mb":50,"max_sessions":20,"max_turns":30}'
 ```
 
 ### 知识库
@@ -572,7 +549,7 @@ curl -N -X POST http://localhost:8090/api/v1/chat/query \
 
 指定 `directory_id` 时会包含该目录及其子目录文档。`formats` 按文档格式 facet 过滤（多个为 OR）；`knowledge_base_ids` 与 `knowledge_base_id` 合并后做跨 KB 融合检索。同一 `session_id` 会自动带上短期/长期对话上下文。SSE 事件：`meta` → `delta` → `done`（含 sources）/ `error`。
 
-配额：`GET /api/v1/chat/quota`（今日剩余新建会话、语音输入、TTS 次数）。
+配额：`GET /api/v1/chat/quota`（今日剩余新建会话次数）。
 
 ### Agent 多步问答
 
@@ -590,22 +567,6 @@ curl -N -X POST http://localhost:8090/api/v1/chat/agent \
 ```
 
 SSE 事件：`meta` → `step` / `tool_start` / `tool_result`（可多轮）→ `delta` → `done`（含 sources）。
-
-### 语音
-
-```bash
-# 语音转写（webm / mp3 / wav / m4a / ogg 等）
-curl -X POST http://localhost:8090/api/v1/chat/transcribe \
-  -H "Authorization: Bearer <token>" \
-  -F "file=@./recording.webm"
-
-# 文本朗读（返回音频二进制）
-curl -X POST http://localhost:8090/api/v1/chat/speech \
-  -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"从业人员不得泄露内幕信息。"}' \
-  --output answer.mp3
-```
 
 ### 历史、会话、反馈
 
@@ -648,8 +609,6 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 | `embedding` | OpenAI 兼容向量模型（超时、拆批、重试、并发） |
 | `rag` | 切分 / TopK / Hybrid / 改写·分解·路由 / HyDE·MMR·邻域 / 多向量·时效 / 结构切分 / 引用校验 / 索引队列 / OCR / 上传上限 |
 | `rerank` | Cross-Encoder 重排 |
-| `asr` | 语音输入转写（SiliconFlow SenseVoice / OpenAI 兼容 transcriptions） |
-| `tts` | 问答结果朗读（SiliconFlow CosyVoice / OpenAI 兼容 speech） |
 | `memory` | 短期 TTL/窗口、长期窗口、会话摘要开关与触发、`keep_recent_messages`、token 预算；用户记忆开关、TTL、注入预算、`profile_update_every_n_merges` |
 | `agent` | ReAct Agent（enabled / max_steps / tool_top_k） |
 | `sync` | 链接增量同步（Cron 间隔 / 批次 / Webhook 密钥 / 在途 TTL） |
@@ -657,7 +616,7 @@ curl -X PUT http://localhost:8090/api/v1/chat/relevance \
 
 ### MCP（Cursor / Claude Desktop）
 
-工具覆盖知识库 / 目录 / 文档 CRUD、导入与同步、`ask` / `agent_ask`、会话与反馈等（不含语音、租户平台管理、Webhook）。身份只来自 JWT，不可在工具参数里伪造 `user_id`。
+工具覆盖知识库 / 目录 / 文档 CRUD、导入与同步、`ask` / `agent_ask`、会话与反馈等（不含租户平台管理、Webhook）。身份只来自 JWT，不可在工具参数里伪造 `user_id`。
 
 **HTTP（随 `cmd/server`）**：`mcp.enabled: true`（默认）时挂载 `http://localhost:8090/mcp`，请求头 `Authorization: Bearer <JWT>`。
 
@@ -697,8 +656,6 @@ cmd/mcp/             # MCP stdio 入口
 cmd/eval/            # Golden 检索评测
 configs/             # 本地 / Docker 配置
 internal/
-  asr/               # 语音转写客户端
-  tts/               # 语音合成客户端
   auth/              # JWT 签发与中间件
   config/            # 配置加载与环境变量覆盖
   handler/           # HTTP Handler
@@ -706,7 +663,7 @@ internal/
   mcp/               # MCP 工具与 Streamable HTTP / stdio
   memory/            # 短期(Redis) + 长期(PG) + 会话/用户级滚动摘要与画像
   model/             # PostgreSQL 模型
-  ocr/               # 外部 Vision OCR 客户端（DeepSeek-OCR）
+  ocr/               # 外部 Vision OCR 客户端（PaddleOCR-VL-1.5）
   rag/               # Eino RAG 流水线、解析、索引队列
   repository/        # 数据访问
   server/            # 路由（含 CORS）
@@ -726,6 +683,6 @@ docker-compose.yml   # Postgres / Redis / docs-minio / Milvus / app / web
 - PostgreSQL + GORM
 - Redis Stack（短期记忆、滚动摘要缓存、索引队列；可选向量检索 + BM25）
 - Milvus Standalone（可选，对应 `milvus_lite` 配置）
-- SiliconFlow 兼容 Vision OCR（DeepSeek-OCR）
+- SiliconFlow 兼容 Vision OCR（PaddleOCR-VL-1.5）
 - Vue 3 + Vite + Element Plus + Vue Router + Vue I18n + Axios
 - Flutter（mobile：iOS / Android）

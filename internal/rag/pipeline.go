@@ -24,6 +24,7 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/logger"
 	"github.com/kelvins-io/eino-repository-rag/internal/memory"
 	dbmodel "github.com/kelvins-io/eino-repository-rag/internal/model"
+	"github.com/kelvins-io/eino-repository-rag/internal/ocr"
 	"github.com/kelvins-io/eino-repository-rag/internal/rag/parser"
 	"github.com/kelvins-io/eino-repository-rag/internal/repository"
 	"github.com/kelvins-io/eino-repository-rag/internal/storage"
@@ -1119,7 +1120,8 @@ func truncate(s string, n int) string {
 
 func ocrFromConfig(cfg config.OCRConfig) parser.OCR {
 	return parser.OCR{
-		Enabled: cfg.Enabled,
-		Config:  cfg,
+		Enabled:       cfg.Enabled,
+		Config:        cfg,
+		RenderPDFPage: ocr.RenderPDFPageToPNG,
 	}
 }

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,14 +9,12 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	"github.com/kelvins-io/eino-repository-rag/internal/asr"
 	"github.com/kelvins-io/eino-repository-rag/internal/auth"
 	"github.com/kelvins-io/eino-repository-rag/internal/config"
 	"github.com/kelvins-io/eino-repository-rag/internal/logger"
@@ -26,7 +23,6 @@ import (
 	"github.com/kelvins-io/eino-repository-rag/internal/repository"
 	"github.com/kelvins-io/eino-repository-rag/internal/service"
 	"github.com/kelvins-io/eino-repository-rag/internal/siliconflow"
-	"github.com/kelvins-io/eino-repository-rag/internal/tts"
 )
 
 type KnowledgeHandler struct {
@@ -34,9 +30,6 @@ type KnowledgeHandler struct {
 	maxUploadFileSize   int64
 	maxUploadFiles      int
 	maxUploadFileSizeMB int
-	transcriber         asr.Transcriber
-	maxAudioBytes       int64
-	speaker             tts.Speaker
 	defaultRecallK      int
 	syncWebhookSecret   string
 	catalog             *siliconflow.Catalog
@@ -54,23 +47,6 @@ func NewKnowledgeHandler(svc *service.KnowledgeService, uploadCfg config.RAGConf
 		maxUploadFileSizeMB: uploadCfg.MaxUploadFileSizeMB,
 		defaultRecallK:      k,
 	}
-}
-
-func (h *KnowledgeHandler) WithASR(t asr.Transcriber, maxAudioBytes int64) *KnowledgeHandler {
-	if h == nil {
-		return h
-	}
-	h.transcriber = t
-	h.maxAudioBytes = maxAudioBytes
-	return h
-}
-
-func (h *KnowledgeHandler) WithTTS(s tts.Speaker) *KnowledgeHandler {
-	if h == nil {
-		return h
-	}
-	h.speaker = s
-	return h
 }
 
 // WithChatCatalog 注入硅基流动免费问答模型目录。
@@ -763,7 +739,7 @@ func (h *KnowledgeHandler) ListChatModels(c *gin.Context) {
 	ok(c, snap)
 }
 
-// ChatQuota GET /api/v1/chat/quota — 当前租户今日剩余新建会话和语音输入次数
+// ChatQuota GET /api/v1/chat/quota — 当前租户今日剩余新建会话次数
 func (h *KnowledgeHandler) ChatQuota(c *gin.Context) {
 	quota, err := h.svc.ChatQuota(currentTenantID(c))
 	if err != nil {
@@ -771,146 +747,6 @@ func (h *KnowledgeHandler) ChatQuota(c *gin.Context) {
 		return
 	}
 	ok(c, quota)
-}
-
-// TranscribeSpeech POST /api/v1/chat/transcribe — 上传录音，返回识别文本
-func (h *KnowledgeHandler) TranscribeSpeech(c *gin.Context) {
-	if h.transcriber == nil {
-		fail(c, http.StatusServiceUnavailable, "语音识别未启用")
-		return
-	}
-	maxBytes := h.maxAudioBytes
-	if maxBytes <= 0 {
-		maxBytes = 8 << 20
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes+1024*1024)
-
-	fh, err := c.FormFile("file")
-	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) || strings.Contains(strings.ToLower(err.Error()), "request body too large") {
-			fail(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("录音超过大小限制 %dMB", maxBytes/(1024*1024)))
-			return
-		}
-		fail(c, http.StatusBadRequest, "缺少录音文件 file")
-		return
-	}
-	if fh.Size > 0 && fh.Size > maxBytes {
-		fail(c, http.StatusBadRequest, fmt.Sprintf("录音大小 %.1fMB 超过限制 %dMB", float64(fh.Size)/(1024*1024), maxBytes/(1024*1024)))
-		return
-	}
-	if !isAllowedAudio(fh.Filename, fh.Header.Get("Content-Type")) {
-		fail(c, http.StatusBadRequest, "仅支持音频文件（webm / mp3 / wav / m4a / ogg 等）")
-		return
-	}
-
-	f, err := fh.Open()
-	if err != nil {
-		fail(c, http.StatusBadRequest, "读取录音失败")
-		return
-	}
-	defer f.Close()
-
-	limited := io.LimitReader(f, maxBytes+1)
-	raw, err := io.ReadAll(limited)
-	if err != nil {
-		fail(c, http.StatusBadRequest, "读取录音失败")
-		return
-	}
-	if int64(len(raw)) > maxBytes {
-		fail(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("录音超过大小限制 %dMB", maxBytes/(1024*1024)))
-		return
-	}
-	if err := h.svc.EnsureVoiceInputAllowed(currentTenantID(c)); err != nil {
-		failErr(c, err)
-		return
-	}
-
-	text, err := h.transcriber.Transcribe(c.Request.Context(), asr.Request{
-		Filename:    fh.Filename,
-		ContentType: fh.Header.Get("Content-Type"),
-		Body:        bytes.NewReader(raw),
-		Language:    c.PostForm("language"),
-		Prompt:      c.PostForm("prompt"),
-	})
-	if err != nil {
-		if errors.Is(err, asr.ErrNotConfigured) {
-			writeFail(c, http.StatusServiceUnavailable, err.Error(), err)
-			return
-		}
-		if errors.Is(err, asr.ErrEmptyAudio) {
-			writeFail(c, http.StatusBadRequest, "未采集到音频，请重试", err)
-			return
-		}
-		var ue *asr.UpstreamError
-		if errors.As(err, &ue) {
-			writeFail(c, http.StatusBadGateway, "语音识别服务异常，请稍后重试", err)
-			return
-		}
-		writeFail(c, http.StatusBadGateway, "语音识别失败，请稍后重试", err)
-		return
-	}
-	if err := h.svc.RecordVoiceInput(currentTenantID(c)); err != nil {
-		logger.L().Error("record voice input usage failed", zap.Error(err), zap.Uint("tenant_id", currentTenantID(c)))
-	}
-	ok(c, gin.H{"text": text})
-}
-
-func isAllowedAudio(filename, contentType string) bool {
-	ct := strings.ToLower(strings.TrimSpace(contentType))
-	if strings.HasPrefix(ct, "audio/") || strings.Contains(ct, "webm") || strings.Contains(ct, "ogg") {
-		return true
-	}
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".webm", ".ogg", ".oga", ".mp3", ".wav", ".m4a", ".mp4", ".mpeg", ".mpga", ".flac", ".aac":
-		return true
-	}
-	return false
-}
-
-// SynthesizeSpeech POST /api/v1/chat/speech — 将回答文本合成为语音
-func (h *KnowledgeHandler) SynthesizeSpeech(c *gin.Context) {
-	if h.speaker == nil {
-		fail(c, http.StatusServiceUnavailable, "语音合成未启用")
-		return
-	}
-	var req struct {
-		Text string `json:"text"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, "请求参数错误: "+err.Error())
-		return
-	}
-	if err := h.svc.EnsureTTSAllowed(currentTenantID(c)); err != nil {
-		failErr(c, err)
-		return
-	}
-	result, err := h.speaker.Synthesize(c.Request.Context(), req.Text)
-	if err != nil {
-		if errors.Is(err, tts.ErrNotConfigured) {
-			writeFail(c, http.StatusServiceUnavailable, err.Error(), err)
-			return
-		}
-		if errors.Is(err, tts.ErrEmptyText) {
-			writeFail(c, http.StatusBadRequest, err.Error(), err)
-			return
-		}
-		var ue *tts.UpstreamError
-		if errors.As(err, &ue) {
-			writeFail(c, http.StatusBadGateway, "语音合成服务异常，请稍后重试", err)
-			return
-		}
-		writeFail(c, http.StatusBadGateway, "语音合成失败，请稍后重试", err)
-		return
-	}
-	if err := h.svc.RecordTTS(currentTenantID(c)); err != nil {
-		logger.L().Error("record tts usage failed", zap.Error(err), zap.Uint("tenant_id", currentTenantID(c)))
-	}
-	ct := result.ContentType
-	if ct == "" {
-		ct = "audio/mpeg"
-	}
-	c.Data(http.StatusOK, ct, result.Audio)
 }
 
 // AgentQuery POST /api/v1/chat/agent — ReAct 多步检索 SSE

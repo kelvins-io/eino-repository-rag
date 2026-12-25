@@ -74,6 +74,12 @@ async function onSubmit() {
   max-width: 640px;
 }
 
+@media (max-width: 767px) {
+  .form-panel :deep(.el-form-item__content) {
+    margin-left: 0 !important;
+  }
+}
+
 .form-panel :deep(.el-alert) {
   margin-top: 8px;
 }

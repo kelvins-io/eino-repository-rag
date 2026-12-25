@@ -15,19 +15,20 @@
         stripe
         :default-sort="{ prop: 'id', order: 'descending' }"
       >
-        <el-table-column prop="id" label="ID" width="80" sortable />
+        <el-table-column v-if="!isMobile" prop="id" label="ID" width="80" sortable />
         <el-table-column prop="name" :label="t('common.name')" min-width="160">
           <template #default="{ row }">
             <el-button link type="primary" @click="goDetail(row)">{{ row.name }}</el-button>
           </template>
         </el-table-column>
-        <el-table-column prop="description" :label="t('common.description')" min-width="220" show-overflow-tooltip />
-        <el-table-column :label="t('kb.creator')" width="140" show-overflow-tooltip>
+        <el-table-column v-if="!isMobile" prop="description" :label="t('common.description')" min-width="220" show-overflow-tooltip />
+        <el-table-column v-if="!isMobile" :label="t('kb.creator')" width="140" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.username || row.user_id || '-' }}
           </template>
         </el-table-column>
         <el-table-column
+          v-if="!isMobile"
           prop="created_at"
           :label="t('common.createdAt')"
           width="180"
@@ -38,7 +39,7 @@
             {{ formatTime(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column :label="t('common.actions')" width="240" fixed="right">
+        <el-table-column :label="t('common.actions')" :width="isMobile ? 168 : 240" :fixed="isMobile ? false : 'right'">
           <template #default="{ row }">
             <el-button link type="primary" @click="goDetail(row)">{{ t('kb.enter') }}</el-button>
             <el-button link type="primary" @click="openEdit(row)">{{ t('common.edit') }}</el-button>
@@ -60,7 +61,7 @@
       </div>
     </div>
 
-    <el-dialog v-model="dialogVisible" :title="editing ? t('kb.editTitle') : t('kb.createTitle')" width="480px">
+    <el-dialog v-model="dialogVisible" :title="editing ? t('kb.editTitle') : t('kb.createTitle')" width="480px" class="mobile-dialog">
       <el-form :model="form" label-width="110px">
         <el-form-item :label="t('common.name')" required>
           <el-input v-model="form.name" :placeholder="t('kb.namePh')" />
@@ -83,10 +84,12 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
+import { useIsMobile } from '@/composables/useBreakpoint'
 import { api } from '@/api'
 import { formatTime } from '@/utils/helpers'
 
 const { t } = useI18n()
+const isMobile = useIsMobile()
 
 const router = useRouter()
 const loading = ref(false)
@@ -190,5 +193,11 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+@media (max-width: 767px) {
+  .pager {
+    justify-content: center;
+  }
 }
 </style>

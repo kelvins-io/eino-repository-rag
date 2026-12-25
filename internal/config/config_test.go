@@ -23,25 +23,10 @@ func TestSetDefaultsTimeouts(t *testing.T) {
 	if c.Rerank.TimeoutSeconds != 30 {
 		t.Fatalf("rerank timeout=%d", c.Rerank.TimeoutSeconds)
 	}
-	if c.ASR.TimeoutSeconds != 60 {
-		t.Fatalf("asr timeout=%d", c.ASR.TimeoutSeconds)
-	}
-	if c.ASR.MaxAudioMB != 8 {
-		t.Fatalf("asr max audio mb=%d", c.ASR.MaxAudioMB)
-	}
-	if c.ASR.Model != "FunAudioLLM/SenseVoiceSmall" {
-		t.Fatalf("asr model=%s", c.ASR.Model)
-	}
-	if c.TTS.TimeoutSeconds != 60 {
-		t.Fatalf("tts timeout=%d", c.TTS.TimeoutSeconds)
-	}
-	if c.TTS.MaxChars != 4000 {
-		t.Fatalf("tts max chars=%d", c.TTS.MaxChars)
-	}
 	if c.RAG.OCR.TimeoutSeconds != 120 {
 		t.Fatalf("ocr timeout=%d", c.RAG.OCR.TimeoutSeconds)
 	}
-	if c.RAG.OCR.Model != "deepseek-ai/DeepSeek-OCR" {
+	if c.RAG.OCR.Model != "PaddlePaddle/PaddleOCR-VL-1.5" {
 		t.Fatalf("ocr model=%s", c.RAG.OCR.Model)
 	}
 	if c.RAG.OCR.MaxTokens != 4096 {
@@ -124,8 +109,6 @@ func TestApplyEnvOverridesTimeouts(t *testing.T) {
 	t.Setenv("CHAT_TIMEOUT_SECONDS", "180")
 	t.Setenv("EMBEDDING_TIMEOUT_SECONDS", "90")
 	t.Setenv("RERANK_TIMEOUT_SECONDS", "45")
-	t.Setenv("ASR_TIMEOUT_SECONDS", "70")
-	t.Setenv("ASR_MAX_AUDIO_MB", "12")
 	t.Setenv("OCR_TIMEOUT_SECONDS", "75")
 	t.Setenv("QUERY_EXPAND_TIMEOUT_SECONDS", "15")
 	t.Setenv("MEMORY_SUMMARY_TIMEOUT_SECONDS", "25")
@@ -140,7 +123,6 @@ func TestApplyEnvOverridesTimeouts(t *testing.T) {
 		Chat:      ChatConfig{TimeoutSeconds: 120},
 		Embedding: EmbeddingConfig{TimeoutSeconds: 120},
 		Rerank:    RerankConfig{TimeoutSeconds: 30},
-		ASR:       ASRConfig{TimeoutSeconds: 60, MaxAudioMB: 8},
 	}
 	c.RAG.OCR.TimeoutSeconds = 60
 	c.RAG.QueryExpandTimeoutSeconds = 20
@@ -153,7 +135,7 @@ func TestApplyEnvOverridesTimeouts(t *testing.T) {
 	c.Milvus.InitTimeoutSeconds = 60
 	c.applyEnv()
 	if c.Chat.TimeoutSeconds != 180 || c.Embedding.TimeoutSeconds != 90 ||
-		c.Rerank.TimeoutSeconds != 45 || c.ASR.TimeoutSeconds != 70 || c.ASR.MaxAudioMB != 12 ||
+		c.Rerank.TimeoutSeconds != 45 ||
 		c.RAG.OCR.TimeoutSeconds != 75 ||
 		c.RAG.QueryExpandTimeoutSeconds != 15 || c.Memory.SummaryTimeoutSeconds != 25 ||
 		c.Postgres.ConnectTimeoutSeconds != 8 || c.Redis.DialTimeoutSeconds != 3 ||
@@ -171,8 +153,6 @@ func TestLoadYAMLTimeouts(t *testing.T) {
 	t.Setenv("DEEPSEEK_TIMEOUT_SECONDS", "")
 	t.Setenv("EMBEDDING_TIMEOUT_SECONDS", "")
 	t.Setenv("RERANK_TIMEOUT_SECONDS", "")
-	t.Setenv("ASR_TIMEOUT_SECONDS", "")
-	t.Setenv("ASR_MAX_AUDIO_MB", "")
 	t.Setenv("OCR_TIMEOUT_SECONDS", "")
 	t.Setenv("QUERY_EXPAND_TIMEOUT_SECONDS", "")
 	t.Setenv("MEMORY_SUMMARY_TIMEOUT_SECONDS", "")
@@ -200,9 +180,6 @@ embedding:
   timeout_seconds: 80
 rerank:
   timeout_seconds: 40
-asr:
-  timeout_seconds: 55
-  max_audio_mb: 6
 rag:
   query_expand_timeout_seconds: 12
   ocr:
@@ -238,12 +215,6 @@ memory:
 	if cfg.Rerank.TimeoutSeconds != 40 {
 		t.Fatalf("rerank=%d", cfg.Rerank.TimeoutSeconds)
 	}
-	if cfg.ASR.TimeoutSeconds != 55 {
-		t.Fatalf("asr=%d", cfg.ASR.TimeoutSeconds)
-	}
-	if cfg.ASR.MaxAudioMB != 6 {
-		t.Fatalf("asr max=%d", cfg.ASR.MaxAudioMB)
-	}
 	if cfg.RAG.QueryExpandTimeoutSeconds != 12 {
 		t.Fatalf("expand=%d", cfg.RAG.QueryExpandTimeoutSeconds)
 	}
@@ -266,7 +237,7 @@ func TestRedisWriteTimeoutFollowsRead(t *testing.T) {
 	}
 }
 
-func TestASRFallbackToEmbedding(t *testing.T) {
+func TestOCRFallbackToEmbedding(t *testing.T) {
 	c := Config{
 		Embedding: EmbeddingConfig{
 			APIKey:  "emb-key",
@@ -274,37 +245,16 @@ func TestASRFallbackToEmbedding(t *testing.T) {
 		},
 	}
 	c.setDefaults()
-	if c.ASR.APIKey != "emb-key" {
-		t.Fatalf("key=%s", c.ASR.APIKey)
-	}
-	if c.ASR.BaseURL != "https://api.siliconflow.cn/v1" {
-		t.Fatalf("url=%s", c.ASR.BaseURL)
-	}
-	if c.ASR.Language != "zh" {
-		t.Fatalf("lang=%s", c.ASR.Language)
-	}
-	if c.TTS.APIKey != "emb-key" {
-		t.Fatalf("tts key=%s", c.TTS.APIKey)
-	}
-	if c.TTS.Model != "FunAudioLLM/CosyVoice2-0.5B" {
-		t.Fatalf("tts model=%s", c.TTS.Model)
-	}
-	if c.TTS.Voice != "anna" {
-		t.Fatalf("tts voice=%s", c.TTS.Voice)
-	}
-	if c.TTS.MaxChars != 4000 {
-		t.Fatalf("tts max=%d", c.TTS.MaxChars)
-	}
 	if c.RAG.OCR.APIKey != "emb-key" {
 		t.Fatalf("ocr key=%s", c.RAG.OCR.APIKey)
 	}
 	if c.RAG.OCR.BaseURL != "https://api.siliconflow.cn/v1" {
 		t.Fatalf("ocr url=%s", c.RAG.OCR.BaseURL)
 	}
-	if c.RAG.OCR.Model != "deepseek-ai/DeepSeek-OCR" {
+	if c.RAG.OCR.Model != "PaddlePaddle/PaddleOCR-VL-1.5" {
 		t.Fatalf("ocr model=%s", c.RAG.OCR.Model)
 	}
-	if c.RAG.OCR.Prompt != "Free OCR." {
+	if c.RAG.OCR.Prompt != "OCR:" {
 		t.Fatalf("ocr prompt=%s", c.RAG.OCR.Prompt)
 	}
 }

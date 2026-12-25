@@ -17,10 +17,9 @@ info:
     - 平台管理员：租户 `default` 且用户名为 `admin`。可创建租户、查看租户列表、调整配额。`default` 租户不允许自助注册。
 
     `POST /api/v1/chat/agent` 仅在配置 `agent.enabled: true` 时注册。
-    语音识别与合成未配置时，对应接口返回 503。
     链接增量同步 Webhook 需配置 `sync.webhook_secret`（或 `SYNC_WEBHOOK_SECRET`），请求头 `X-Sync-Signature: sha256=<HMAC-SHA256(body)>`；未配置密钥时返回 503。
 
-    扫描件 / 图片 OCR 由主服务调用外部 Vision 模型（如 SiliconFlow `deepseek-ai/DeepSeek-OCR`），
+    扫描件 / 图片 OCR 由主服务调用外部 Vision 模型（如 SiliconFlow `PaddlePaddle/PaddleOCR-VL-1.5`），
     配置见 `rag.ocr`；不在本仓库暴露独立 OCR HTTP 接口。
 
     MCP Streamable HTTP 挂载在 `POST|GET|DELETE /mcp`（需 JWT；`mcp.enabled` 缺省 true）。
@@ -49,7 +48,7 @@ tags:
   - name: System
     description: 上传限额
   - name: Chat
-    description: 问答、会话、语音与反馈
+    description: 问答、会话与反馈
 security:
   - bearerAuth: []
 paths:
@@ -1201,8 +1200,8 @@ paths:
     get:
       tags: [Chat]
       operationId: chatQuota
-      summary: 今日问答与语音配额
-      description: 按北京时间当天统计剩余新建会话、语音输入和文字转语音次数。
+      summary: 今日问答配额
+      description: 按北京时间当天统计剩余新建会话次数。
       responses:
         "200":
           description: 配额
@@ -1219,102 +1218,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "500":
-          $ref: "#/components/responses/ServerError"
-
-  /api/v1/chat/transcribe:
-    post:
-      tags: [Chat]
-      operationId: transcribeSpeech
-      summary: 语音转文字
-      description: |
-        上传录音。支持扩展名 `.webm` `.ogg` `.oga` `.mp3` `.wav` `.m4a` `.mp4` `.mpeg` `.mpga` `.flac` `.aac`，或 `Content-Type` 以 `audio/` 开头。
-        识别成功后计入租户当日语音输入次数。未启用时返回 503。
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-                language:
-                  type: string
-                  description: 可选，传给识别服务
-                prompt:
-                  type: string
-                  description: 可选提示词
-      responses:
-        "200":
-          description: 识别文本
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ApiSuccess"
-                  - type: object
-                    properties:
-                      data:
-                        type: object
-                        required: [text]
-                        properties:
-                          text:
-                            type: string
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "413":
-          $ref: "#/components/responses/TooLarge"
-        "502":
-          $ref: "#/components/responses/BadGateway"
-        "503":
-          $ref: "#/components/responses/ServiceUnavailable"
-        "500":
-          $ref: "#/components/responses/ServerError"
-
-  /api/v1/chat/speech:
-    post:
-      tags: [Chat]
-      operationId: synthesizeSpeech
-      summary: 文字转语音
-      description: |
-        成功时响应体是音频二进制，`Content-Type` 由合成服务决定，缺省为 `audio/mpeg`。不是 JSON 信封。
-        合成成功后计入租户当日 TTS 次数。未启用时返回 503。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [text]
-              properties:
-                text:
-                  type: string
-                  description: 要朗读的文本，不能为空
-      responses:
-        "200":
-          description: 音频二进制
-          content:
-            audio/mpeg:
-              schema:
-                type: string
-                format: binary
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "502":
-          $ref: "#/components/responses/BadGateway"
-        "503":
-          $ref: "#/components/responses/ServiceUnavailable"
         "500":
           $ref: "#/components/responses/ServerError"
 
@@ -1630,18 +1533,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ApiError"
-    BadGateway:
-      description: 上游语音服务失败
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ApiError"
-    ServiceUnavailable:
-      description: 语音能力未启用
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ApiError"
     ServerError:
       description: 服务器错误
       content:
@@ -1794,7 +1685,7 @@ components:
           example: admin
     TenantLimits:
       type: object
-      required: [code, max_files, max_file_size_mb, max_sessions, max_turns, max_voice_inputs, max_tts]
+      required: [code, max_files, max_file_size_mb, max_sessions, max_turns]
       properties:
         code:
           type: string
@@ -1814,14 +1705,6 @@ components:
           type: integer
           minimum: 1
           description: 单条会话提问轮次上限
-        max_voice_inputs:
-          type: integer
-          minimum: 1
-          description: 每日语音输入次数
-        max_tts:
-          type: integer
-          minimum: 1
-          description: 每日文字转语音次数
     UpdateTenantLimitsRequest:
       allOf:
         - $ref: "#/components/schemas/TenantLimits"
@@ -1836,12 +1719,8 @@ components:
         - max_file_size_mb
         - max_sessions
         - max_turns
-        - max_voice_inputs
-        - max_tts
         - file_count
         - today_session_count
-        - today_voice_inputs
-        - today_tts_count
       properties:
         code:
           type: string
@@ -1861,10 +1740,6 @@ components:
           type: integer
         max_turns:
           type: integer
-        max_voice_inputs:
-          type: integer
-        max_tts:
-          type: integer
         file_count:
           type: integer
           format: int64
@@ -1872,10 +1747,6 @@ components:
           type: integer
           format: int64
           description: 北京时间当天新建会话数
-        today_voice_inputs:
-          type: integer
-        today_tts_count:
-          type: integer
     TenantPage:
       type: object
       required: [list, total, page, page_size]
@@ -2612,12 +2483,6 @@ components:
         - max_sessions
         - today_session_count
         - remaining_sessions
-        - max_voice_inputs
-        - today_voice_inputs
-        - remaining_voice_inputs
-        - max_tts
-        - today_tts_count
-        - remaining_tts
       properties:
         max_sessions:
           type: integer
@@ -2625,18 +2490,6 @@ components:
           type: integer
           format: int64
         remaining_sessions:
-          type: integer
-        max_voice_inputs:
-          type: integer
-        today_voice_inputs:
-          type: integer
-        remaining_voice_inputs:
-          type: integer
-        max_tts:
-          type: integer
-        today_tts_count:
-          type: integer
-        remaining_tts:
           type: integer
     MessageRole:
       type: string

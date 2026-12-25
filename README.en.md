@@ -14,10 +14,10 @@ Frontend details: [web/README.en.md](web/README.en.md). Mobile app: [mobile/READ
   - Platform admin (`default` / `admin`) can create tenants, view quotas, and update limits
   - Each tenant `admin` can enable/disable login for users in that tenant
   - Login and register accept `?tenant_id=` to prefill the tenant ID, and default to `guest` when it is absent (platform admin still uses tenant `default`)
-- **Tenant quotas**: total files / max file size / new sessions per day / turns per session / voice inputs per day / TTS per day (defaults are all 5)
+- **Tenant quotas**: total files / max file size / new sessions per day / turns per session (defaults are all 5)
 - **Document import**: local upload `POST /api/v1/documents/import` (optional per-file `title` / `source`); link import `POST /api/v1/documents/import-links` (async download then index). Direct links must end with a supported extension; **Youdao Cloud Note public share links** are also supported (rich text/Markdown/tables → Markdown; PDF and other attachments downloaded as-is). MD5 dedup within a knowledge base; async vector indexing via a **Redis index queue** (rate limit, retries, crash recovery); **local files are deleted after a successful index**. Pure uploads without a valid `source` cannot be reindexed afterward; http(s) link documents can be fetched again on reindex (failed jobs keep the source file for retry)
 - **Link incremental sync**: conditional fetch for direct URLs / Youdao shares (ETag / Last-Modified / content MD5); Cron, HMAC webhook (`POST /api/v1/webhooks/link-sync`), and manual `POST /api/v1/documents/sync`
-- **Parsing / OCR**: PDF, Office (DOCX/XLSX/PPTX), Markdown/HTML/text/CSV/JSON, images; scanned PDFs / images / text-less PPTX·DOCX call an external Vision OCR (e.g. SiliconFlow `deepseek-ai/DeepSeek-OCR`)
+- **Parsing / OCR**: PDF, Office (DOCX/XLSX/PPTX), Markdown/HTML/text/CSV/JSON, images; scanned PDFs / images / text-less PPTX·DOCX call an external Vision OCR (e.g. SiliconFlow `PaddlePaddle/PaddleOCR-VL-1.5`)
 - **Knowledge bases and directories**: multiple KBs + directory tree; import targeting, list filters, retrieval filters (including children); KBs are readable across the tenant
 - **Vector search**: `redis` or `milvus_lite` (Eino Indexer/Retriever + OpenAI-compatible embedding)
 - **Hybrid retrieval**: dense vectors + Redis BM25 (RRF fusion); `milvus` mode maintains a BM25 sidecar
@@ -30,7 +30,6 @@ Frontend details: [web/README.en.md](web/README.en.md). Mobile app: [mobile/READ
 - **Citation post-check**: after generation, drop `[n]` citations that are not in `sources`; chat citations show and open the document `source` URL when present
 - **Agent / workflow**: Eino ReAct + `knowledge_retrieve` multi-step retrieval (`POST /api/v1/chat/agent`); linear RAG uses `/chat/query` (both SSE)
 - **Rerank**: OpenAI-compatible cross-encoder (e.g. SiliconFlow `BAAI/bge-reranker-v2-m3`)
-- **Speech**: ASR (SenseVoice / OpenAI-compatible transcriptions) + TTS (CosyVoice / OpenAI-compatible speech)
 - **Q&A feedback**: upvote/downvote/1–5 score on assistant answers; label relevant docs on user questions for document recall
 - **Retrieval observability**: chunk list, index-build history, document recall (Hit@K), citation counts
 - **Golden eval**: JSONL set + Hit@K / Recall@K / MRR (`cmd/eval`)
@@ -70,7 +69,6 @@ HTTP API (Gin) + JWT
                → TopK → (optional) neighbor expand → Chat Generate → citation check → persist memory
   └─ Agent Q&A → ReAct (multi-step knowledge_retrieve, same retrieve()) → citation check → persist memory
   └─ Link sync → Cron / webhook / manual sync → conditional fetch → enqueue index on change
-  └─ Speech → ASR for questions / TTS for answers (counts toward daily tenant quota)
 ```
 
 Index queue keys: `kb:index:queue` (pending) / `kb:index:active` (in-flight) / `kb:index:dlq` (dead letter) / `kb:index:lock:<doc_id>` (execution lease). When several instances share one Redis, a document lease keeps the same document from being indexed concurrently; only in-flight jobs with an expired lease are moved back to the pending queue. After a crash, re-index waits at most `index_lock_ttl_seconds` (default 30). `rag.index_workers` sets concurrency; failures retry up to `index_max_retries`.
@@ -226,7 +224,7 @@ Unlike linear RAG (`/chat/query`, one retrieve), Agent uses Eino ReAct and may c
 
 ### 3.6 Scanned docs / image OCR
 
-The parser first extracts embedded PDF text. **Image pages, scans, garbled CJK PDFs**, and **PNG/JPG images** call an external Vision OCR. Text-less PPTX slides / DOCX files OCR images under `media`. Scanned PDFs are submitted as the **whole file** in one request (no local page rasterization).
+The parser first extracts embedded PDF text. **Image pages, scans, garbled CJK PDFs**, and **PNG/JPG images** call an external Vision OCR. Text-less PPTX slides / DOCX files OCR images under `media`. Because PaddleOCR-VL-1.5 cannot accept raw PDFs, scanned PDFs are **rasterized page by page to PNG** locally by a pure-Go renderer (`internal/ocr/pdfrender.go`, based on cera, no CGO, 200 DPI), each page is sent to OCR separately, then the per-page text is joined.
 
 ```yaml
 rag:
@@ -234,8 +232,8 @@ rag:
     enabled: true
     api_key: ""   # empty → reuse embedding.api_key
     base_url: "https://api.siliconflow.cn/v1"
-    model: "deepseek-ai/DeepSeek-OCR"
-    prompt: "Free OCR."
+    model: "PaddlePaddle/PaddleOCR-VL-1.5"
+    prompt: "OCR:"
     timeout_seconds: 120
     max_tokens: 4096
   index_job_timeout_minutes: 60
@@ -261,27 +259,6 @@ Triggers:
 1. **Cron**: in-process timer (`interval_minutes`)
 2. **Webhook**: `POST /api/v1/webhooks/link-sync` with header `X-Sync-Signature: sha256=<HMAC-SHA256(body)>`
 3. **Manual**: authenticated `POST /api/v1/documents/sync` (optional document IDs)
-
-### 3.7 Voice input / answer speech (optional, on by default)
-
-```yaml
-asr:
-  enabled: true
-  model: "FunAudioLLM/SenseVoiceSmall"
-  base_url: "https://api.siliconflow.cn/v1"
-  language: "zh"
-  max_audio_mb: 8
-  # empty api_key reuses embedding.api_key
-
-tts:
-  enabled: true
-  model: "FunAudioLLM/CosyVoice2-0.5B"
-  voice: "anna"          # bella, alex, etc.
-  max_chars: 4000
-  # empty api_key reuses asr / embedding
-```
-
-Env: `ASR_API_KEY`, `ASR_BASE_URL`, `ASR_MODEL`, `TTS_API_KEY`, `TTS_BASE_URL`, `TTS_MODEL`, `TTS_VOICE`. Disable with `asr.enabled: false` / `tts.enabled: false`.
 
 ### 4. Start the service
 
@@ -396,7 +373,7 @@ curl -X PUT http://localhost:8090/api/v1/users/login-enabled \
 curl -X PUT http://localhost:8090/api/v1/tenants/limits \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{"code":"acme","max_files":20,"max_file_size_mb":50,"max_sessions":20,"max_turns":30,"max_voice_inputs":20,"max_tts":20}'
+  -d '{"code":"acme","max_files":20,"max_file_size_mb":50,"max_sessions":20,"max_turns":30}'
 ```
 
 ### Knowledge bases
@@ -562,7 +539,7 @@ curl -N -X POST http://localhost:8090/api/v1/chat/query \
 
 `directory_id` includes that directory and its descendants. `formats` filters by document format facet (OR); `knowledge_base_ids` merges with `knowledge_base_id` for cross-KB fusion. The same `session_id` carries short/long-term context. SSE events: `meta` → `delta` → `done` (with sources) / `error`.
 
-Quota: `GET /api/v1/chat/quota` (remaining new sessions, voice inputs, and TTS for today).
+Quota: `GET /api/v1/chat/quota` (remaining new sessions for today).
 
 ### Agent multi-step Q&A
 
@@ -580,22 +557,6 @@ curl -N -X POST http://localhost:8090/api/v1/chat/agent \
 ```
 
 SSE events: `meta` → `step` / `tool_start` / `tool_result` (multiple rounds) → `delta` → `done` (with sources).
-
-### Speech
-
-```bash
-# Transcribe (webm / mp3 / wav / m4a / ogg, etc.)
-curl -X POST http://localhost:8090/api/v1/chat/transcribe \
-  -H "Authorization: Bearer <token>" \
-  -F "file=@./recording.webm"
-
-# Synthesize (binary audio)
-curl -X POST http://localhost:8090/api/v1/chat/speech \
-  -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"Practitioners must not leak insider information."}' \
-  --output answer.mp3
-```
 
 ### History, sessions, feedback
 
@@ -638,8 +599,6 @@ See `configs/config.yaml`:
 | `embedding` | OpenAI-compatible embeddings (timeout, batching, retries, concurrency) |
 | `rag` | Split / TopK / Hybrid / rewrite·decompose·routing / HyDE·MMR·neighbor / multi-vector·recency / structure split / citation check / index queue / OCR / upload caps |
 | `rerank` | Cross-encoder rerank |
-| `asr` | Speech-to-text (SiliconFlow SenseVoice / OpenAI-compatible transcriptions) |
-| `tts` | Answer speech (SiliconFlow CosyVoice / OpenAI-compatible speech) |
 | `memory` | Short-term TTL/window, long-term window, session summary on/off and trigger, `keep_recent_messages`, token budget; user-memory toggles, TTL, inject budget, `profile_update_every_n_merges` |
 | `agent` | ReAct Agent (`enabled` / `max_steps` / `tool_top_k`) |
 | `sync` | Link incremental sync (Cron interval / batch / webhook secret / in-flight TTL) |
@@ -647,7 +606,7 @@ See `configs/config.yaml`:
 
 ### MCP (Cursor / Claude Desktop)
 
-Tools cover knowledge-base / directory / document CRUD, import & sync, `ask` / `agent_ask`, sessions and feedback (no speech, tenant admin, or webhook). Identity comes only from JWT; tools cannot forge `user_id`.
+Tools cover knowledge-base / directory / document CRUD, import & sync, `ask` / `agent_ask`, sessions and feedback (no tenant admin or webhook). Identity comes only from JWT; tools cannot forge `user_id`.
 
 **HTTP (with `cmd/server`)**: when `mcp.enabled: true` (default), mount is `http://localhost:8090/mcp` with `Authorization: Bearer <JWT>`.
 
@@ -686,8 +645,6 @@ cmd/mcp/             # MCP stdio entry
 cmd/eval/            # Golden retrieval eval
 configs/             # Local / Docker config
 internal/
-  asr/               # Speech-to-text client
-  tts/               # Speech synthesis client
   auth/              # JWT issue and middleware
   config/            # Config load and env overrides
   handler/           # HTTP handlers
@@ -695,7 +652,7 @@ internal/
   mcp/               # MCP tools + Streamable HTTP / stdio
   memory/            # Short-term (Redis) + long-term (PG) + session/user rolling summary and profile
   model/             # PostgreSQL models
-  ocr/               # External Vision OCR client (DeepSeek-OCR)
+  ocr/               # External Vision OCR client (PaddleOCR-VL-1.5)
   rag/               # Eino RAG pipeline, parsers, index queue
   repository/        # Data access
   server/            # Routes (incl. CORS)
@@ -715,6 +672,6 @@ docker-compose.yml   # Postgres / Redis / docs-minio / Milvus / app / web
 - PostgreSQL + GORM
 - Redis Stack (short-term memory, rolling-summary cache, index queue; optional vector search + BM25)
 - Milvus Standalone (optional, `milvus_lite` config)
-- SiliconFlow-compatible Vision OCR (DeepSeek-OCR)
+- SiliconFlow-compatible Vision OCR (PaddleOCR-VL-1.5)
 - Vue 3 + Vite + Element Plus + Vue Router + Vue I18n + Axios
 - Flutter (mobile: iOS / Android)

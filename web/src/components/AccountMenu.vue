@@ -1,6 +1,6 @@
 <template>
   <el-popover
-    placement="top-start"
+    :placement="compact ? 'bottom-end' : 'top-start'"
     trigger="click"
     :width="240"
     :offset="8"
@@ -8,7 +8,7 @@
     popper-class="account-popper"
   >
     <template #reference>
-      <button type="button" class="account" :aria-label="t('layout.account')">
+      <button type="button" class="account" :class="{ compact }" :aria-label="t('layout.account')">
         <span class="avatar" aria-hidden="true">{{ initial }}</span>
         <span class="account-text">
           <span class="account-name">{{ name }}</span>
@@ -77,6 +77,7 @@ const props = defineProps({
   name: { type: String, required: true },
   tenantCode: { type: String, required: true },
   healthOk: { type: Boolean, required: true },
+  compact: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['logout'])
@@ -119,6 +120,19 @@ const initial = computed(() => {
 
 .account:active {
   transform: scale(0.98);
+}
+
+.account.compact {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 22px;
+}
+
+.account.compact .account-text {
+  display: none;
 }
 
 .avatar {
